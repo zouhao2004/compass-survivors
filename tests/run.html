@@ -1,0 +1,61 @@
+<!doctype html><meta charset=utf-8><body>等待战役模拟<script type=module>
+import {Game} from '../src/game.js';
+import {transact,status} from '../src/shop.js';
+import {covers} from '../src/hazards.js';
+// No debug jumps, free loadouts, invulnerability or time changes. Only legal inputs/transactions.
+const params=new URLSearchParams(location.search);let seed=Number(params.get('seed'))||129;
+Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+const g=new Game(false),history=[],seen=new Set();
+function input(){
+ const p=g.p,b=g.boss,t=g.time;
+ let x=Math.cos(t*1.75),y=Math.sin(t*1.75),dash=false;
+ if(b){
+   const d=Math.hypot(b.x-p.x,b.y-p.y)||1,a=Math.atan2(b.y-p.y,b.x-p.x),v=Math.max(-1,Math.min(1,(d-162)/30));
+   x=Math.cos(a)*v-.45*Math.sin(a);y=Math.sin(a)*v+.45*Math.cos(a);
+   for(const z of g.hazards)if(!z.safe&&z.damage&&z.fire>t&&covers(z,p)){
+     if(z.type==='choice'){
+       const best=g.hazards.filter(q=>q.safe).sort((a,b)=>Math.hypot(a.x+240-p.x,a.y+161-p.y)-Math.hypot(b.x+240-p.x,b.y+161-p.y))[0];
+       x=best.x+240-p.x;y=best.y+161-p.y;
+     }else{x=p.x-z.x||1;y=p.y-z.y||1}
+     dash=z.fire-t<.62;
+   }
+   if(b.charging&&Math.abs(b.y-p.y)<125){x=0;y=p.y>540?-1:1;dash=true}
+   seen.add(`${g.wave+1}.${b.stage}`);
+ }
+ return {x,y,dash};
+}
+function choose(){
+ const pref=['damage','speed','armor','power','size','regen','max','leech','crit','dodge','geometry','ink','mult','luck','study'];
+ const score=c=>(pref.includes(c.key)?16-pref.indexOf(c.key):1)+c.grade*3;
+ while(g.mode==='choice')g.choose(g.options.indexOf([...g.options].sort((a,b)=>score(b)-score(a))[0]));
+}
+function shop(){
+ choose();
+ const priority=['carbon','last','ever','collector','coffee','revive','static','paper','glasses','rust','bomb','thick','wind','ring','shell','focus','sharp','triangle','pi','star'];
+ for(let cycle=0;cycle<6;cycle++){
+   for(let j=0;j<6;j++)if(g.slots.length>=5)transact(g,'merge',j);
+   const score=o=>o.kind==='weapon'?(g.slots.length<4?100:status(g,o).merge?86:g.slots.length<6?55:0):priority.includes(o.id)?80-priority.indexOf(o.id):5;
+   const best=g.stock.filter(o=>o&&status(g,o).ok).sort((a,b)=>score(b)-score(a))[0];
+   if(best&&(score(best)>5||g.rolls>=2)){transact(g,'buy',g.stock.indexOf(best));choose()}
+   else if(!transact(g,'roll'))break;
+ }
+}
+try{
+ for(let i=0;i<15;i++){
+   const start=g.time;
+   while(g.mode==='play'&&g.time-start<230){g.step(input());g.events.length=0}
+   history.push(`${i+1}:${Math.round(g.time-start)}s/${g.kills}/${g.p.hp}`);
+   if(g.mode==='lost'||g.mode==='won'||g.mode==='play')break;
+   shop();g.next();
+ }
+ if(Math.abs(g.coins-g.totals.earned+g.totals.spent)>.01)throw Error('ledger');
+ const ok=g.mode==='won'&&g.wave===14&&seen.size===7&&g.totals.damage>0&&g.totals.length>0;
+ document.body.textContent=`${ok?'PASS':'FAIL'} ${g.mode} ${g.time.toFixed(2)}s level ${g.level} stages ${[...seen]} waves(seconds/kills/hp) ${history.join(' ')} totals ${JSON.stringify(g.totals)}`;
+ if(ok&&params.has('report')){
+   for(const name of ['style','report']){const l=document.createElement('link');l.rel='stylesheet';l.href=`../${name}.css`;document.head.append(l)}
+   const {reportSheet}=await import('../src/report.js');
+   document.documentElement.style.setProperty('--scale',Math.min(innerWidth/1920,innerHeight/1080));
+   document.body.innerHTML=`<main>${reportSheet(g,g.kills)}</main>`;
+ }
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

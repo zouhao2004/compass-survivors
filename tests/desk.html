@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="../sheets.css"><link rel="stylesheet" href="../case.css"><link rel="stylesheet" href="../desk.css"><link rel="stylesheet" href="../report.css"><link rel="stylesheet" href="../cover.css"><link rel="stylesheet" href="../finish.css"><body><main><canvas width="1920" height="1080"></canvas><div id="ui"></div></main><script type="module">
+import {Game} from '../src/game.js';
+import {items,byId,grant} from '../src/items.js';
+import {weaponOffer,itemOffer} from '../src/shop.js';
+let tick,g,now=0,n=0;window.requestAnimationFrame=fn=>tick=fn;
+const step=Game.prototype.step;Game.prototype.step=function(input){g=this;step.call(this,input)};
+const frame=()=>tick(now+=50),key=code=>window.dispatchEvent(new KeyboardEvent('keydown',{code}));
+const find=id=>document.querySelector(`[data-id="${id}"]`),click=id=>find(id).click();
+function ok(v,msg){if(!v)throw Error(`${n}: ${msg}`);n++}
+try{
+ await import('../src/main.js');frame();click('sound');click('start');frame();key('F2');click('bag');
+ ok(document.querySelectorAll('.ds-entry').length===42&&document.querySelectorAll('.ds-entry svg').length===42,'42 icons');
+ if(location.search!=='?bag'){
+   click('give:coffee');click('give:paper');ok(find('give:paper').disabled&&g.items.coffee===1,'give');key('KeyI');
+   g.slots=[{id:0,tier:1,paid:0},{id:7,tier:2,paid:18},{id:5,tier:1,paid:9}];g.rebuild();
+   for(const id of ['static','timer','glasses','sharp','ring'])grant(g,id);
+   g.coins=28;g.level=4;click('finish');
+   const fixed=[weaponOffer(0),itemOffer(byId.long),itemOffer(byId.bomb),itemOffer(byId.carbon)];
+   fixed[2].locked=true;g.stock=fixed;click('bag');click('closeBag');
+   const all=s=>[...document.querySelectorAll(s)],area=document.querySelector('main').getBoundingClientRect();
+   ok(all('.ds-offer').length===4&&all('.ds-slot').length===6&&all('.ds-stat').length===23,'layout');
+   ok(all('.ds-root button,.ds-stat,.ds-mini,.ds-slot,.ds-offer').every(el=>{const b=el.getBoundingClientRect();return b.left>=area.left-1&&b.right<=area.right+1&&b.top>=area.top-1&&b.bottom<=area.bottom+1}),'bounds');
+   if(location.search!=='?desk'){
+     const money=g.coins;click('shop:buy:0');ok(g.slots.length===4&&g.stock[0]===null&&g.coins===money-8&&!!document.querySelector('.stamp'),'buy');
+     click('shop:merge:0');ok(g.slots[0].tier===2&&g.slots.length===3,'merge');click('shop:sell:0');ok(g.slots.length===2&&g.coins>money-8,'sell');
+     click('shop:buy:1');ok(g.items.long&&g.p.base===147,'passive');click('bag');ok(all('.ds-entry').length===8,'bag');click('closeBag');
+     const held=g.stock[2];click('shop:roll');ok(g.stock[2]===held&&g.stock[0]&&g.rolls===1,'lock');click('next');frame();
+     ok(g.shield>0&&g.rolls===0,'shield');key('F2');click('finish');while(g.mode==='choice')click('pick0');ok(g.stock[2]===held,'cross wave');
+     click('shop:lock:2');ok(!held.locked,'unlock');click('next');frame();key('F2');click('finish');while(g.mode==='choice')click('pick0');ok(!find('win')&&find('next'),'no early victory');
+     click('next');frame();ok(g.wave===3&&g.left>39&&g.mode==='play','fourth wave');key('Escape');click('menu');click('start');frame();
+     ok(!Object.keys(g.items).length&&!g.stock.some(Boolean)&&!g.coins&&g.slots.length===1,'clean reset');
+     document.body.textContent=`PASS ${n} desk checks`;
+   }
+ }
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script></body></html>

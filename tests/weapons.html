@@ -1,0 +1,76 @@
+<!doctype html><meta charset=utf-8><body>等待测试<script type=module>
+import {Game,TAU,DT} from '../src/game.js';
+import {catalog,reactions,scales,equip,merge,removeSlot,unlock} from '../src/weapons.js';
+import {contact,weaponStep,stains} from '../src/attacks.js';
+import {triggerReactions,resolveZones,contains} from '../src/geometry.js';
+import {enemy,moveEnemies} from '../src/enemies.js';
+import {advancePens} from '../src/orbit.js';
+let seed=937,n=0;const rand=()=>((seed=seed*16807%2147483647)/2147483647);Math.random=rand;
+function ok(v,msg){if(!v)throw Error(`${n} ${msg}`);n++}
+function blank(id=0,tier=1){const g=new Game();g.enemies=[];g.spawn=Infinity;g.p.ink=0;g.p.crit=0;g.p.knock=0;equip(g,id,tier,true,true);return g}
+function target(g,x,y){const e=enemy(0,x,y);e.hp=e.max=100000;e.v=0;g.enemies.push(e);return e}
+function tick(g,count){while(count--){g.step();g.events.length=0}}
+const at=(g,r,a=0)=>target(g,g.p.x+r*Math.cos(a),g.p.y+r*Math.sin(a));
+try{
+ const base=[14,28,8,11,16,8,24,12,18,22,17,10];
+ for(let id=0;id<12;id++){
+   for(let tier=1;tier<=4;tier++){
+     const g=blank(id,tier),w=g.pens[0],t=target(g,w.x,w.y);Math.random=()=>.95;g.step();Math.random=rand;
+     const shock=id===1&&tier===4?57:0;
+     ok(t.hp===100000-Math.round(base[id]*scales[tier-1])-shock,`damage ${id}/${tier}: ${100000-t.hp}`);
+     ok(g.pens.every(w=>Number.isFinite(w.x+w.y+w.size)&&w.trail.length>=2),`finite ${id}/${tier}`);
+     const q=blank(id,tier);equip(q,id,tier,true);
+     ok(merge(q,0)===(tier<4)&&q.slots.length===(tier===4?2:1)&&q.slots[0].tier===Math.min(4,tier+1),`merge ${id}/${tier}`);
+   }
+   const h=blank(id);equip(h,id,2,true);ok(!merge(h,0),'mismatch '+id);
+   const normal=new Game(false);normal.coins=500;if(id!==0){equip(normal,id);removeSlot(normal,0)}
+   for(let i=1;i<8;i++){
+     ok(equip(normal,id),'paid purchase');
+     let j=0;while(j<normal.slots.length){if(merge(normal,j))j=0;else j++}
+   }
+   ok(normal.slots.length===1&&normal.slots[0].tier===4&&!normal.debugged,'paid legendary '+id);
+ }
+ const six=blank(0,4);for(let i=1;i<6;i++)equip(six,0,4,true);
+ ok(six.slots.length===6&&six.pens.length===12&&new Set(six.pens.map(w=>(w.phase%TAU).toFixed(5))).size===12,'6 legendary HB');
+ ok(!equip(six,2,1,true)&&!merge(six,1),'full');const h=blank(0,4);ok(Math.abs(h.pens[1].x+h.pens[0].x-1920)<1e-6,'mirror');
+ const heavy=blank(1,4);heavy.p.knock=1;const he=at(heavy,112);heavy.step();ok(he.kx>300&&heavy.zones.length===1&&heavy.pens[0].size>24,'2b quake');
+ const auto=blank(2,4),a=auto.pens[0],ae=at(auto,99);Math.random=()=>.8;
+ const deltas=[];for(let i=0;i<3;i++){const before=ae.hp;contact(auto,a,ae);deltas.push(before-ae.hp)}
+ ok(deltas[2]>deltas[1]&&deltas[1]>deltas[0]&&a.boostUntil>auto.time,'chain');auto.step();ok(a.travel>TAU*1.6*1.2*DT,'boost speed');
+ const extra=blank(2),et=at(extra,98);Math.random=()=>.14;extra.step();ok(et.hp===99984,'crit');Math.random=rand;
+ const red=blank(3),re=at(red,500);for(let i=0;i<7;i++)contact(red,red.pens[0],re);const before=re.hp;
+ ok(re.red.length===5,'stack');tick(red,180);ok(!re.red.length&&before-re.hp===60,'dot ticks '+(before-re.hp));
+ const red4=blank(3,4),r4=at(red4,450);for(let i=0;i<5;i++)contact(red4,red4.pens[0],r4);ok(red4.zones.length===1,'red burst');
+ const blue=blank(4,4);Math.random=()=>.01;contact(blue,blue.pens[0],at(blue,400));Math.random=rand;ok(blue.zones.some(z=>z.type==='ring'),'blue splash');tick(blue,16);ok(blue.pens[0].r!==139,'radius wave');
+ const neon=blank(5,4),nw=neon.pens[0],ne=at(neon,180);neon.time=1;
+ nw.trail=[{x:1120,y:565,time:.3},{x:1160,y:565,time:.5},{x:1140,y:545,time:.98},{x:1140,y:585,time:1}];
+ weaponStep(neon);ok(neon.zones.length===1,'cross');stains(neon);const remaining=ne.hp;stains(neon);ok(ne.slowUntil>1&&remaining<100000&&ne.hp===remaining,'slow + ink cooldown');
+ ne.v=90;moveEnemies(neon);ok(ne.ox-ne.x<1,'slow applied');
+ const brush=blank(6,4);tick(brush,65);ok(brush.zones.length===2&&brush.pens[0].r!==154,'wash');
+ const erase=blank(7,4);erase.shots=[{x:1047,y:565,vx:0,vy:0,life:1},{x:1047,y:565,vx:0,vy:0,life:1,protected:true}];erase.step();ok(erase.pens[0].a<0&&erase.shots.length===1&&erase.zones.length===1,'eraser');
+ const set=blank(8,4);tick(set,21);ok(set.zones.length===2&&set.zones[0].points.length===3,'triangle stamp');
+ const ruler=blank(9,4),front=at(ruler,115),back=at(ruler,115,Math.PI);ruler.step();ok(front.hp===99901&&back.hp===99901,'ruler body');tick(ruler,4);ok(front.hp===99901,'stroke lock');
+ const pro=blank(10,4);tick(pro,20);ok(pro.zones.length===2&&pro.zones.every(z=>z.type==='sector'),'fan');
+ const nest=blank(11,4);tick(nest,10);ok(nest.pens[0].links.length===2&&nest.pens[0].links[0].x!==nest.pens[0].x,'nested');
+ const mix=blank();for(const id of [1,3,7,8,11])equip(mix,id,1,true);tick(mix,110);ok(!mix.zones.some(z=>z.reaction),'no default');
+ for(const spec of reactions){
+   const g=blank();for(const id of [1,2,3,7,11])equip(g,id,1,true);unlock(g,spec.id,true);
+   let z;for(let i=0;i<180&&!z;i++){g.step();z=g.zones.find(z=>z.reaction===spec.id)}
+   ok(z&&z.fire>g.time&&g.cooldowns[spec.id]>0,'preview '+spec.id);
+   const pos=z.type==='fractal'?z.circles[0]:z.type==='ring'?{x:z.x+z.r-1,y:z.y}:spec.id==='triangle'?{x:z.points.reduce((s,v)=>s+v.x,0)/3,y:z.points.reduce((s,v)=>s+v.y,0)/3}:z;
+   ok(contains(z,pos)&&!contains(z,{x:1,y:1}),'zone '+spec.id);if(z.type==='ring')ok(!contains(z,z),'empty middle');
+   const t=target(g,pos.x,pos.y);g.p.geometry=2;resolveZones(g);ok(t.hp===100000,'no early damage');g.time=z.fire;resolveZones(g);resolveZones(g);
+   ok(100000-t.hp===2*spec.damage,'one amplified '+spec.id);triggerReactions(g);ok(g.zones.length===1,'cooldown');
+   if(spec.id==='fractal'){const old=z.circles[0].x;g.time+=.24;resolveZones(g);ok(z.circles[0].x!==old,'orbiting');}
+   g.time=z.end;resolveZones(g);ok(!g.zones.length,'expires');
+ }
+ const few=blank();for(const id of ['star','ring','triangle','fractal'])unlock(few,id,true);tick(few,160);ok(!few.zones.length,'prerequisites');
+ const fast=blank(7);fast.p.speed=TAU*60;const ft=at(fast,87,-2.5);fast.step();ok(ft.hp===99988,'reverse high speed');
+ const stress=blank(5,4);for(const id of [3,7,8,10,11])equip(stress,id,4,true);for(const spec of reactions)unlock(stress,spec.id,true);
+ stress.p.speed=TAU*4;stress.p.immune=300;
+ for(let i=0;i<110;i++){const e=at(stress,90+rand()*400,rand()*TAU);e.hp=e.max=1e8}
+ const start=performance.now();tick(stress,600);const ms=performance.now()-start;
+ ok(stress.enemies.length===110&&stress.enemies.every(e=>Number.isFinite(e.hp+e.x+e.y))&&stress.pens.every(w=>w.trail.length<=4096),'stress');
+ document.body.textContent=`PASS ${n} weapon checks, 12 x 4 contacts/merges; six legendary, 110 targets, 600 steps ${ms.toFixed(1)} ms; ${stress.zones.length} active zones`;
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

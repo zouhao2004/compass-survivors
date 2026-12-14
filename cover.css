@@ -1,0 +1,68 @@
+/* The type stays live above the 1920 x 1080 drawing. All selectors are cover-only. */
+.cs-cover{
+  --cs-bone:#f5efdf;--cs-brass:#d9b77d;--cs-mist:#bbccc3;--cs-rule:#c8d3bd52;
+  --cs-type:'Songti SC',STSong,'SimSun','Noto Serif CJK SC',serif;
+  --cs-label:'Microsoft YaHei','PingFang SC',sans-serif;
+  position:absolute;inset:0;color:var(--cs-bone);font:400 26px/1.4 var(--cs-label);
+  font-synthesis:weight;font-variant-numeric:tabular-nums;
+}
+.cs-cover svg{display:block;flex:none;width:31px;height:31px}
+.cs-cover button,.cs-cover button:hover,.cs-cover button:active{
+  appearance:none;position:relative;display:flex;align-items:center;justify-content:flex-start;
+  margin:0;padding:0;background:none;color:inherit;font:inherit;border:none;border-radius:0;
+  box-shadow:none;transform:none;text-shadow:none;outline-offset:7px;cursor:pointer;
+}
+.cs-cover button:focus-visible{outline:2px solid var(--cs-brass);outline-offset:7px}
+.cs-cover .cs-byline{
+  position:absolute;left:140px;top:100px;display:flex;align-items:center;gap:19px;
+  font-size:20px;letter-spacing:3px;line-height:44px;color:var(--cs-mist);
+}
+.cs-cover .cs-byline svg{width:43px;height:43px;color:var(--cs-brass);stroke-width:1.15}
+.cs-cover .cs-byline:after{content:'';width:104px;height:1px;background:var(--cs-rule);margin-left:7px}
+.cs-cover .cs-title{position:absolute;left:134px;top:217px;width:650px}
+.cs-cover .cs-title h1{
+  display:block;position:static;width:650px;margin:0;color:var(--cs-bone);font:700 115px/1.18 var(--cs-type);
+  letter-spacing:8px;white-space:nowrap;transform:none;-webkit-text-stroke:0;text-shadow:none;filter:none;
+}
+.cs-cover .cs-title div{
+  display:flex;align-items:center;gap:24px;margin:19px 0 0 9px;color:var(--cs-brass);
+  font:400 26px/1.3 Georgia,'Times New Roman',serif;letter-spacing:8px;white-space:nowrap;
+}
+.cs-cover .cs-title div:before{content:'';width:48px;height:2px;background:currentColor}
+.cs-cover .cs-menu{position:absolute;left:143px;top:477px;width:521px}
+.cs-cover .cs-note,.cs-cover .cs-note:hover,.cs-cover .cs-note:active{
+  width:100%;height:79px;padding:0 24px 0 17px;gap:30px;border-bottom:1px solid var(--cs-rule);
+  color:var(--cs-bone);font-size:28px;line-height:1;letter-spacing:5px;
+  transition:background-color .22s,color .22s,transform .22s;
+}
+.cs-cover .cs-note small{display:inline-block;color:var(--cs-brass);font:400 18px/1 Consolas,monospace;letter-spacing:1px}
+.cs-cover .cs-note svg{margin-left:auto;opacity:.75;color:var(--cs-mist);transition:transform .22s,opacity .22s}
+.cs-cover .cs-note span{transition:transform .22s}
+.cs-cover .cs-note:hover,.cs-cover .cs-note:focus-visible{background-color:#c6ddd014;color:var(--cs-brass)}
+.cs-cover .cs-note:is(:hover,:focus-visible) span{transform:translateX(7px)}
+.cs-cover .cs-note:is(:hover,:focus-visible) svg{transform:translateX(5px);opacity:1}
+.cs-cover .cs-start,.cs-cover .cs-start:hover,.cs-cover .cs-start:active{
+  height:90px;margin-bottom:12px;background:#e7d5ae;color:#112f32;border:1px solid #ffedc6;
+  font-weight:600;font-size:32px;letter-spacing:6px;
+}
+.cs-cover .cs-start svg{width:48px;height:41px;color:inherit;opacity:1}
+.cs-cover .cs-start small{color:#6d562f}
+.cs-cover .cs-start:hover,.cs-cover .cs-start:focus-visible{background-color:#f4e6c7;color:#0b282c;transform:translateY(-3px)}
+.cs-cover .cs-note:active{transform:translateY(2px)}
+.cs-cover .cs-footer{
+  position:absolute;left:143px;top:889px;width:521px;display:flex;align-items:center;justify-content:space-between;
+  letter-spacing:2px;font-size:21px;color:var(--cs-mist);
+}
+.cs-cover .cs-footer>span,.cs-cover .cs-footer button{display:flex;align-items:center;gap:12px;letter-spacing:2px}
+.cs-cover .cs-footer b{font:400 30px/1.3 Consolas,monospace;color:var(--cs-bone)}
+.cs-cover .cs-footer button{padding:7px 0}
+.cs-cover .cs-footer svg{width:24px;height:24px;color:var(--cs-brass);transition:transform .3s}
+.cs-cover .cs-footer button:is(:hover,:focus-visible){color:var(--cs-bone)}
+.cs-cover .cs-footer button:is(:hover,:focus-visible) svg{transform:rotate(34deg)}
+.cs-cover .cs-audio,.cs-cover .cs-audio:hover,.cs-cover .cs-audio:active{
+  position:absolute;top:95px;left:668px;width:56px;height:56px;justify-content:center;
+  border:1px solid var(--cs-rule);color:var(--cs-mist);transition:color .2s,border-color .2s;
+}
+.cs-cover .cs-audio[aria-pressed=false]{color:var(--cs-brass)}
+.cs-cover .cs-audio:hover{color:var(--cs-bone);border-color:var(--cs-brass)}
+@media(prefers-reduced-motion:reduce){.cs-cover *{transition:none!important}}

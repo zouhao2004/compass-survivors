@@ -1,0 +1,71 @@
+<!doctype html><meta charset=utf-8><body>等待测试<script type=module>
+import {Game,TAU} from '../src/game.js';
+import {items,byId,grant} from '../src/items.js';
+import {itemIcon} from '../src/icons.js';
+import {transact,cost,refreshCost,sellPrice,weaponOffer,itemOffer,status,rewards} from '../src/shop.js';
+import {resolveZones} from '../src/geometry.js';
+import {stains} from '../src/attacks.js';
+let n=0,seed=445;const rand=()=>((seed=seed*16807%2147483647)/2147483647);Math.random=rand;
+function ok(c,msg){if(!c)throw Error(`${n}: ${msg}`);n++}
+function near(a,b){return Math.abs(a-b)<1e-6}
+function blank(...ids){const g=new Game(false);g.enemies=[];g.spawn=Infinity;for(const id of ids)grant(g,id);return g}
+function shop(...ids){const g=blank(...ids);g.settle(false);g.coins=100;return g}
+function ticks(g,n){while(n--)g.step()}
+const buy=(g,i)=>transact(g,'buy',i);
+try{
+ ok(items.length===42&&new Set(items.map(itemIcon)).size===42,'unique icons');
+ for(const it of items){
+   const g=blank();ok(it.price>0&&it.tags.length>0&&it.desc&&it.tier>=1&&it.tier<=4&&typeof it.bad==='string','metadata '+it.id);
+   for(let i=0;i<it.max;i++)ok(grant(g,it.id),'grant '+it.id);
+   ok(!grant(g,it.id)&&g.items[it.id]===it.max,'cap '+it.id);
+   ok(it.mods.every(m=>g.mods.some(v=>v.owner===it.id&&v.key===m.key)),'stats '+it.id);
+ }
+ const drop=blank();for(let i=0;i<6;i++){drop.drop({type:i,x:100,y:500});const [xp,coin]=drop.drops.splice(0);ok(xp.kind==='xp'&&coin.kind==='coin'&&coin.value===rewards[i],'drop '+i)}
+ drop.drops.push({kind:'coin',value:4,x:0,y:200},{kind:'xp',tier:0,x:0,y:200});drop.left=.01;drop.step();drop.settle(false);
+ ok(drop.coins===10&&drop.xp===2&&!drop.drops.length&&drop.stock.length===4,'once only');
+ const g=shop(),held=g.stock[1];ok(transact(g,'lock',1),'lock');const rev=g.shopRevision;
+ ok(transact(g,'roll',0,rev)&&g.stock[1]===held&&g.coins===98&&refreshCost(g)===4,'roll');
+ ok(!transact(g,'roll',0,rev)&&g.coins===98,'reject stale');
+ g.next();g.settle(false);ok(g.stock[1]===held&&held.locked&&refreshCost(g)===2&&g.coins===106,'carry lock');
+ ok(transact(g,'lock',1)&&!held.locked,'unlock');for(let i=0;i<4;i++)transact(g,'lock',i);ok(!transact(g,'roll')&&g.coins===106,'no locked refresh');
+ const full=shop();full.slots=Array.from({length:6},(_,id)=>({id,tier:1,paid:8}));full.rebuild();full.stock[0]=weaponOffer(7);
+ ok(!buy(full,0)&&full.coins===100&&!!full.stock[0]&&full.slots.length===6,'full reject');
+ full.stock[0]=weaponOffer(3);ok(status(full,full.stock[0]).merge&&buy(full,0)&&full.slots[3].tier===2&&full.slots.length===6&&full.coins===91,'auto merge');
+ ok(!buy(full,0)&&full.coins===91&&full.stock[0]===null,'no double pay');
+ ok(sellPrice(full,3)===6.8&&transact(full,'sell',3)&&full.coins===97.8,'sell combined');
+ full.slots.push({id:0,tier:1,paid:8});full.stock[2]=weaponOffer(7);ok(buy(full,2)&&full.slots.length===6&&full.slots[0].tier===2&&full.slots[5].id===7,'merge existing pair');
+ const poor=shop();poor.coins=0;ok(!buy(poor,0)&&!transact(poor,'sell',0)&&!transact(poor,'roll')&&poor.coins===0,'poor');
+ const disc=shop();disc.stock=[itemOffer(byId.member),weaponOffer(0),itemOffer(byId.member),null];ok(buy(disc,0)&&cost(disc,disc.stock[1])===6&&disc.p.luck===-15,'discount');
+ ok(!buy(disc,2)&&disc.coins===87,'unique early reject');
+ const safety=blank('paper','mistake','revive');safety.start();ok(safety.shield===16&&safety.p.max===80,'shield');safety.hurt(8);ok(safety.p.hp===80&&!safety.counters.mistake,'absorbed');safety.p.immune=0;safety.hurt(12);ok(safety.p.hp<80&&safety.counters.mistake===1,'partial');
+ for(let i=0;i<110;i++)safety.emit('hurt');ok(safety.p.power===1.5,'cap 50%');safety.p.immune=0;safety.hurt(999);ok(safety.revived&&safety.p.hp===40&&safety.mode==='play','revival');safety.p.immune=0;safety.hurt(999);ok(safety.mode==='lost','once');
+ const gear=blank('last','collector','focus','carbon');ok(gear.pens.length===2&&near(gear.p.power,1.08)&&near(gear.pens[0].scale,2.25)&&near(gear.pens[1].scale,.35*2.25),'solo');gear.slots.push({id:0,tier:1},{id:9,tier:1});gear.rebuild();
+ ok(gear.pens.length===5&&near(gear.p.power,1.16)&&near(gear.weaponBonus[0],1.75*1.12)&&near(gear.weaponBonus[9],1.75),'build');
+ const carbon=blank('carbon');carbon.slots=Array.from({length:6},()=>({id:0,tier:4}));carbon.rebuild();ok(carbon.pens.length===18&&carbon.pens.filter(w=>w.copy).length===6,'legendary copies');
+ const raw=blank('ever');raw.p.ink=0;raw.time=3;raw.pens[0].trail=[{x:1080,y:550,time:1},{x:1080,y:600,time:1.1}];const stamp=raw.add(0,120);stains(raw);ok(raw.p.duration===4.5&&stamp.hp===17,'20% ink');
+ const turns=blank('pi','ocd');turns.p.hp=50;turns.modify({key:'speed',op:'multiply',value:50});ticks(turns,10);ok(turns.p.hp===51&&turns.zones.filter(z=>z.source==='pi').length===3,'turn limit');
+ const chain=blank('bomb','static','tape','crumb');chain.p.crit=1;const mob=Array.from({length:9},(_,i)=>chain.add(.08*i,220));Math.random=()=>0;chain.hit(mob[0],1);ok(chain.bolts.length===4&&chain.zones.length===1&&mob[0].stuckUntil>0,'procs');chain.time=.1;resolveZones(chain);ok(chain.zones.length===1&&chain.bolts.length===4&&chain.crumbs.length===1&&chain.depth===0,'no recursion');Math.random=rand;
+ const sharp=blank('sharp');for(let i=0;i<50;i++)sharp.hit(sharp.add(0,600),100);ok(sharp.p.damage===15,'50 kills');
+ const dash=blank('timer','wind','plane');dash.step({dash:true});ok(dash.p.cool===1.8&&near(dash.p.move,286)&&near(dash.p.speed,TAU*1.92)&&dash.zones.some(z=>z.source==='plane'),'dash');ticks(dash,120);ok(near(dash.p.speed,TAU*1.2),'expired');
+ const magnet=blank('magnet');magnet.drops.push({x:0,y:200,kind:'coin',value:1});magnet.step();ok(magnet.p.pickup===250&&magnet.drops[0].pulled,'magnetic');
+ const cheat=blank('cheat');cheat.opening=false;for(let i=0;i<5;i++){cheat.spawn=0;cheat.step()}ok(cheat.incoming.length===6&&cheat.p.study===1.5,'extra foes');
+ const geo=blank('triangle','star','ring','circle','fractal');ok(geo.unlocked.size===5,'geometry');
+ const bank=blank('bank');bank.coins=100;bank.settle(false);ok(bank.coins===114,'interest cap');
+ const merge=shop('clip','recycle');merge.stock[0]=weaponOffer(0);buy(merge,0);transact(merge,'merge',0);ok(merge.coins===94&&merge.p.armor===2&&sellPrice(merge,0)===4.8,'merge returns');
+ const bell=shop('bell');bell.stock=[weaponOffer(1),weaponOffer(2),weaponOffer(3),weaponOffer(4)];const kept=bell.stock[3];for(let i=0;i<3;i++)buy(bell,i);ok(bell.mode==='choice'&&bell.coins===75,'purchase trigger');bell.choose(0);ok(bell.mode==='break'&&bell.stock[3]===kept&&bell.stock[0]===null,'no refill');
+ const heal=blank('patch','sleep');heal.start();ok(heal.shield===18,'nap overflow');heal.p.hp=10;heal.start();ok(heal.p.hp===28,'nap');heal.hurt(8);ok(heal.p.hp===38,'first aid');
+ const sim=[[],[],[]];let wins=0;
+ for(let i=0;i<30;i++){
+   const a=new Game(false);
+   for(let w=0;w<3;w++){
+     while(a.mode==='play'){a.step({x:Math.cos(a.time*1.8),y:Math.sin(a.time*1.8)});a.events.length=0}
+     if(a.mode==='lost')break;while(a.mode==='choice')a.choose(0);
+     let purchases=0;
+     for(const index of [0,2,1,3]){if(buy(a,index))purchases++;while(a.mode==='choice')a.choose(0)}
+     sim[w].push(purchases);if(w===2){wins++;break}a.next();
+   }
+ }
+ const av=sim.map(s=>s.reduce((a,b)=>a+b,0)/s.length);
+ document.body.textContent=`PASS ${n} shop checks; ${items.filter(it=>it.trigger).length} mechanic items; 30 runs: ${wins} third-wave clears; purchases ${av.map(x=>x.toFixed(2))}, samples ${sim.map(s=>s.length)}`;
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

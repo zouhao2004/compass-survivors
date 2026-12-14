@@ -1,0 +1,38 @@
+<!doctype html><meta charset=utf-8><body>等待测试<script type=module>
+import {Game,DT,TAU} from '../src/game.js';
+import {enemy} from '../src/enemies.js';
+let n=0,seed=876;Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+function ok(v,msg){if(!v)throw Error(`${n}: ${msg}`);n++}
+function near(a,b){return Math.abs(a-b)<.000001}
+function scene(){const g=new Game();g.spawn=Infinity;g.enemies=[];g.p.crit=0;g.p.ink=0;return g}
+function ticks(g,n,i={}){while(n--)g.step(i)}
+function target(g,a,r){const e=g.add(a,r);e.v=0;e.hp=1000;return e}
+try{
+ const g=scene(),p=g.p;ticks(g,60,{x:1,y:1});ok(near(Math.hypot(p.x-960,p.y-565),260),'diagonal');ok(near(p.angle,TAU*1.2),'rps');
+ const pos=p.x;g.step();ok(p.x===pos,'stop');g.step({x:-1});ok(near(pos-p.x,260*DT),'reverse');
+ ticks(g,30,{hold:true});ok(p.r===168&&near(p.omega,.9*TAU),'extend');ticks(g,24);ok(p.r===105,'return');
+ const dash=scene();dash.add(0,35);ticks(dash,9,{x:1,dash:true});ok(near(dash.p.x,1110)&&dash.p.hp===100&&!dash.p.dash,'dash');
+ ticks(dash,171,{dash:true});ok(near(dash.p.x,1110),'cooldown');dash.step({dash:true});ok(dash.p.x>1110,'ready');
+ const run=scene(),victim=target(run,.126,121);run.step({dash:true,x:1});ok(victim.hp===986,'dash sweep');
+ const arm=scene(),close=target(arm,-.36,54);arm.step();ok(close.hp===994,'brace');ticks(arm,8);ok(close.hp===994,'brace cooldown');
+ const hurt=scene();hurt.add(0,4);hurt.step();ok(hurt.p.hp===92&&hurt.p.immune===.65,'damage');hurt.hurt(10);ok(hurt.p.hp===92,'immunity');hurt.enemies=[];ticks(hurt,39);hurt.hurt(10);ok(hurt.p.hp===82,'immunity expiry');ticks(hurt,39);hurt.hurt(100);ok(hurt.mode==='lost','death');
+ const crit=scene();crit.p.crit=1;const ce=target(crit,.1,105);crit.step();ok(ce.hp===972&&crit.fx[0].crit&&ce.flash>0,'critical');
+ const lap=scene(),same=target(lap,.38,105);lap.step();for(let i=0;i<49;i++){same.kx=same.ky=0;lap.step()}ok(same.hp===986,'lock through wrap');lap.step();ok(same.hp===972,'unlock');
+ const pair=scene();pair.slots.push({id:0,tier:1});pair.rebuild();pair.p.speed=TAU*60;const pe=target(pair,.78,105);pair.step();ok(pe.hp===972,'independent pens');
+ const fast=scene();fast.p.speed=TAU*180;const fe=target(fast,Math.PI/2,105);fast.step();ok(fe.hp===958,'three turns in one tick');
+ let hits=0;for(let i=0;i<360;i++){
+   const z=scene();z.p.speed=TAU*60;const e=target(z,(i+.25)*TAU/360,138.8);z.step();if(e.hp===986)hits++;
+ }ok(hits===360,'grazing hits '+hits);
+ const miss=scene();miss.p.speed=TAU*60;const me=target(miss,2,139.2);miss.step();ok(me.hp===1000,'outside');
+ const trace=scene();ticks(trace,170);const t=trace.pens[0];ok(t.trail.length<=182&&t.trail.every(v=>near(Math.hypot(v.x-960,v.y-565),105)&&trace.time-v.time<=1.500001),'trace');
+ const er=trace.add(0,105,4);trace.step();ok(t.trail.some(v=>v.erased)&&t.trail.some(v=>!v.erased),'eraser');
+ const ink=scene();ink.hit(ink.add(0,500,2),90);ink.step();ok(!ink.enemies.length&&ink.incoming.length===2,'split telegraph');ticks(ink,44);ok(ink.enemies.length===2&&ink.enemies.every(e=>e.type===5),'split');
+ const num=scene(),seven=num.add(0,240,1);num.step();ok(seven.warn>0&&seven.x===1200,'telegraph');ticks(num,25);ok(seven.rush>0&&seven.x<1200,'rush');
+ const math=scene(),formula=math.add(0,390,3);ticks(math,90);ok(formula.warn>0&&!math.shots.length,'warning');ticks(math,40);ok(math.shots.length===3,'volley');ticks(math,90);ok(math.p.hp===90,'projectile damage');
+ const loot=scene();loot.drops.push({kind:'xp',tier:0,x:1061,y:565},{kind:'coin',value:1,x:1060,y:565});ticks(loot,15);ok(loot.coins===1&&loot.drops.length===1,'pickup boundary');
+ const arena=new Game();for(let i=0;i<3600&&arena.mode==='play';i++){const t=arena.time;arena.step({x:Math.cos(t*.86),y:Math.sin(t*.86)})}
+ ok(arena.kills>0&&!arena.pending,'continuous arena');
+ const idle=new Game();ticks(idle,1800);const circle=new Game();for(let i=0;i<3600;i++)circle.step({x:Math.cos(circle.time*1.8),y:Math.sin(circle.time*1.8)});
+ document.body.textContent=`PASS ${n} checks; idle: ${idle.time.toFixed(1)}s ${idle.kills} kills; small circle: ${circle.time.toFixed(1)}s ${circle.kills} kills; ${hits}/360 grazing; movement-only arena: ${arena.time.toFixed(1)}s ${arena.kills} kills ${arena.p.hp} HP`;
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

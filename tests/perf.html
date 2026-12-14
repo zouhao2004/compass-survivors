@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><body><main><canvas width="1920" height="1080"></canvas></main><script type="module">
+// Stress benchmark: 300 enemies, six legendary tools, 3x rotation, sustained
+// trails, all five geometry reactions, 520 visible fragments.
+//   * stage cost = median of paired (full − category removed) samples, so slow
+//     drift in the software rasteriser cancels out;
+//   * a 1×1 read-back forces each paint to finish before the clock stops;
+//   * the final window times the real per-frame loop (one step + one draw).
+import {Game,DT} from '../src/game.js';
+import {battle} from '../src/battle.js';
+import {grant} from '../src/items.js';
+import {equip,unlock,reactions} from '../src/weapons.js';
+import {enemy} from '../src/enemies.js';
+const send=msg=>fetch('/report',{method:'POST',body:msg});
+window.addEventListener('error',e=>send('FAIL '+e.message));
+let seed=5747;Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+const g=new Game(true);g.spawn=Infinity;g.opening=false;g.enemies=[];g.incoming=[];
+for(const [i,id] of [0,3,4,5,8,11].entries())equip(g,id,4,true,i===0);
+for(const it of ['ever','static','bomb'])grant(g,it);
+for(const spec of reactions)unlock(g,spec.id,true);
+g.modify({key:'speed',op:'multiply',value:3});g.modify({key:'crit',op:'flat',value:.65});g.p.immune=1e6;
+let count=0;const fill=()=>{while(g.enemies.length<300){const a=count++*2.39996323,r=150+(count*79%308);const e=enemy(0,960+r*Math.cos(a),580+r*Math.sin(a));e.hp=e.max=1e8;g.enemies.push(e)}};
+fill();
+for(let i=0;i<520;i++)g.particles.push({x:(i*97)%1890,y:150+(i*47)%860,vx:0,vy:0,size:2+i%6,life:1e6,ink:i%5===0,paper:i%5===1,rubber:i%5===2,color:['#725bbb','#198584','#283859'][i%3]});
+const now=()=>performance.now(),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+function frames(n=6){const t=now();for(let i=0;i<n;i++){battle(g,false,1,true);ctx.getImageData(0,0,1,1)}return (now()-t)/n}
+const mid=a=>{const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
+function stage(remove,restore){const on=[],off=[];for(let i=0;i<4;i++){on.push(frames());const keep=remove();off.push(frames());restore(keep)}return +(mid(on)-mid(off)).toFixed(3)}
+const cat=(key,blank)=>{const saved=g[key];return stage(()=>{g[key]=blank()},keep=>{g[key]=saved})};
+const HOLD={trails:()=>g.pens.map(w=>w.trail),put:a=>g.pens.forEach((w,i)=>w.trail=a[i]),empty:()=>[],arr:()=>[]};
+const samples={};let warm=0,framesAt=[],logic=0,draw=0,steps=0,winStart=0;
+function frame(ts){
+  fill();
+  if(++warm<40)return requestAnimationFrame(frame);
+  if(!samples.full){
+    const t0=now();for(let i=0;i<200;i++){g.step({x:Math.cos(g.time*1.7),y:Math.sin(g.time*1.7),hold:g.time%3>1.5});g.events.length=0;fill()}
+    samples.stepMs=(now()-t0)/200;
+    samples.full=frames();
+    samples.trails=stage(()=>{const a=HOLD.trails();for(const w of g.pens)w.trail=[];return a},a=>HOLD.put(a));
+    samples.fragments=cat('particles',()=>[]);
+    samples.zones=cat('zones',()=>[]);
+    samples.drops=cat('drops',()=>[]);
+    samples.fx=cat('fx',()=>[]);
+    winStart=ts;return requestAnimationFrame(frame);
+  }
+  if(!framesAt.length&&ts-winStart<40)return requestAnimationFrame(frame);
+  let t=now();
+  g.step({x:Math.cos(g.time*1.7),y:Math.sin(g.time*1.7),hold:g.time%3>1.5});steps++;
+  logic+=now()-t;t=now();
+  battle(g,false,1,true);draw+=now()-t;
+  if(!framesAt.length)winStart=ts;
+  framesAt.push(ts);
+  if(ts-winStart<5000)return requestAnimationFrame(frame);
+  const n=framesAt.length-1,gaps=[];for(let i=1;i<framesAt.length;i++)gaps.push(framesAt[i]-framesAt[i-1]);
+  gaps.sort((a,b)=>a-b);const q=p=>+gaps[Math.min(n-2,Math.floor(p*(n-1)))].toFixed(1);
+  const trails=g.pens.reduce((s,w)=>s+w.trail.length,0);
+  const stageMs={trails:samples.trails,fragments:samples.fragments,zones:samples.zones,drops:samples.drops,numbers:samples.fx};
+  const rest=+(samples.full-stageMs.trails-stageMs.fragments-stageMs.zones-stageMs.drops-stageMs.numbers).toFixed(3);
+  const info={
+    fps:+(n*1000/(framesAt.at(-1)-framesAt[0])).toFixed(1),frames:n,
+    gapP50:q(.5),gapP95:q(.95),gapMax:q(1),
+    logicMs:+(logic/n).toFixed(3),drawMs:+(draw/n).toFixed(3),frameCostMs:+((logic+draw)/n).toFixed(3),
+    stepMs:+samples.stepMs.toFixed(3),fullPaintMs:samples.full,
+    stage:{...stageMs,enemiesAndHud:rest},
+    enemies:g.enemies.length,pens:g.pens.length,trailPoints:trails,zones:g.zones.length,
+    particles:g.particles.length,canvas:canvas.width,speedTurns:+(g.p.speed/(2*Math.PI)).toFixed(2),
+    kills:g.kills,totalDamage:Math.round(g.totals.damage)
+  };
+  const ok=g.enemies.length===300&&g.slots.length===6&&g.pens.length===7&&g.zones.length>0&&trails>3000&&g.particles.length>=500;
+  send((ok?'PASS ':'FAIL ')+JSON.stringify(info));
+}
+requestAnimationFrame(frame);
+</script></body></html>

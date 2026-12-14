@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="../sheets.css"><link rel="stylesheet" href="../case.css"><link rel="stylesheet" href="../desk.css"><link rel="stylesheet" href="../report.css"><link rel="stylesheet" href="../cover.css"><link rel="stylesheet" href="../finish.css"><body><main><canvas width="1920" height="1080"></canvas><div id="ui"></div></main><script type="module">
+import {Game} from '../src/game.js';
+import {equip,unlock,reactions} from '../src/weapons.js';
+const stress=location.search.includes('stress');
+let g,frames=0,aligned=0,start,stopX,peak=0,steps=0;
+const step=Game.prototype.step;
+let simCost=0;
+Game.prototype.step=function(input){g=this;steps++;const start=performance.now();step.call(this,input);simCost+=performance.now()-start};
+const report=msg=>fetch('/report',{method:'POST',body:msg});
+window.addEventListener('error',e=>report('FAIL '+e.message));
+const key=(type,code)=>window.dispatchEvent(new KeyboardEvent(type,{code}));
+const context=document.querySelector('canvas').getContext('2d');
+try{
+ localStorage.setItem('compass-v1',JSON.stringify({shake:false,sound:false}));
+ await import('../src/main.js');
+ function sample(now){
+   start??=now;frames++;
+   if(!g?.arena)return report('FAIL no direct arena');
+   if(stress){
+     if(frames===1){
+       equip(g,5,4,true,true);for(const id of [3,7,8,10,11])equip(g,id,4,true);
+       for(const f of reactions)unlock(g,f.id,true);
+       g.enemies=[];g.incoming=[];g.spawn=Infinity;g.p.speed=Math.PI*8;g.p.immune=100;
+       for(let i=0;i<110;i++){const e=g.add(i*2.39,80+(i*17)%390,i%12);e.hp=e.max=1e8;e.elite=i%13===0}
+     }
+     if(now-start<5000)return requestAnimationFrame(sample);
+     const passed=g.enemies.length===110&&g.slots.length===6&&steps>200&&g.pens.every(w=>Number.isFinite(w.x+w.y));
+     return report(`${passed?'PASS':'FAIL'} live load: ${frames} frames in ${Math.round(now-start)}ms, ${steps} steps, ${g.enemies.length} targets, ${g.zones.length} zones, ${Math.round(simCost)}ms in simulation`);
+   }
+   const p=g.p,t=g.pens[0];
+   if(frames===1){key('keydown','KeyD');window.dispatchEvent(new PointerEvent('pointerdown'))}
+   if(g.time>.60&&stopX===undefined){stopX=p.x;key('keyup','KeyD');window.dispatchEvent(new PointerEvent('pointerup'))}
+   if(stopX!==undefined&&p.x!==stopX)return report('FAIL drift');
+   peak=Math.max(peak,p.r);
+   const [r,b,v]=context.getImageData(Math.floor(t.x),Math.floor(t.y),1,1).data;
+   if(r===32&&b===45&&v===67)aligned++;
+   if(now-start<3500)return requestAnimationFrame(sample);
+   const passed=aligned===frames&&peak===168&&p.r===105&&stopX>1090&&steps>=165;
+   report(`${passed?'PASS':'FAIL'} ${frames} frames in ${Math.round(now-start)}ms; ${aligned} tips aligned; ${steps} steps; stop x=${stopX.toFixed(2)}; max radius=${peak}; kills=${g.kills}`);
+ }
+ requestAnimationFrame(sample);
+}catch(e){report('FAIL '+e.stack)}
+</script></body></html>

@@ -1,0 +1,122 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body>正在执行单条平衡路线…<script type="module">
+// One route/seed per invocation. PASS requires a win, not just a completed simulation.
+import {Game} from '../src/game.js';
+import {transact,status,cost} from '../src/shop.js';
+import {covers} from '../src/hazards.js';
+import {keys} from '../src/stats.js';
+
+const routes={
+  speed:   {stats:['speed','size','damage','move','leech'], gear:[2,0,7], items:['coffee','wind','pi','carbon','ocd','timer']},
+  geometry:{stats:['geometry','cdr','base','power','speed'],gear:[11,8,10],items:['ring','triangle','circle','star','fractal','pi','rainbow']},
+  crit:    {stats:['crit','mult','damage','power','size'],gear:[2,1,4],items:['glasses','bomb','cap','static','rust','thick']},
+  defense: {stats:['armor','max','regen','dodge','leech'],gear:[7,9,1],items:['shell','paper','revive','patch','sleep','clip','ocd']},
+  ink:     {stats:['ink','duration','pickup','power','base'],gear:[5,3,6,4],items:['ever','rainbow','tape','long','magnet','carbon']},
+  economy: {stats:['income','discount','luck','study','pickup'],gear:[0,9,5],items:['wallet','member','bank','bell','recycle','magnet','cheat']}
+};
+const params=new URLSearchParams(location.search),route=params.get('route')||'speed',seed=Number(params.get('seed')??129);
+function require(v,msg){if(!v)throw new Error(msg)}
+function best(list,score){return list.reduce((a,b)=>score(b)>score(a)?b:a)}
+const round=x=>+x.toFixed(2);
+function simulate(){
+  require(Object.hasOwn(routes,route),'unknown route');require(Number.isInteger(seed)&&seed>=1&&seed<2147483647,'seed must be 1..2147483646');
+  let state=seed;Math.random=()=>((state=state*16807%2147483647)/2147483647);
+  const pref=routes[route],g=new Game(false),waves=[],stages=new Set();let row;
+  // Read-only telemetry at the existing damage event: sample before instant heal,
+  // revival or end-of-wave refill, then dispatch the unmodified event exactly once.
+  const emit=g.emit;
+  g.emit=(type,payload)=>{
+    if(type==='hurt'){
+      row.hits++;row.hurt+=payload.damage;
+      row.floor=Math.min(row.floor,100*g.p.hp/g.p.max);
+    }
+    return emit(type,payload);
+  };
+  // Same controller as tests/run.html for all policies. No teleport or hidden inputs.
+  function input(){
+    const p=g.p,b=g.boss,t=g.time;
+    let x=Math.cos(t*1.75),y=Math.sin(t*1.75),dash=false;
+    if(b){
+      stages.add(`${g.wave+1}.${b.stage}`);
+      const d=Math.hypot(b.x-p.x,b.y-p.y),a=Math.atan2(b.y-p.y,b.x-p.x),v=Math.max(-1,Math.min(1,(d-162)/30));
+      x=Math.cos(a)*v-.45*Math.sin(a);y=Math.sin(a)*v+.45*Math.cos(a);
+      for(const z of g.hazards)if(!z.safe&&z.damage&&z.fire>t&&covers(z,p)){
+        if(z.type==='choice'){
+          const tile=best(g.hazards.filter(q=>q.safe),q=>-Math.hypot(q.x+240-p.x,q.y+161-p.y));
+          x=tile.x+240-p.x;y=tile.y+161-p.y;
+        }else{x=p.x-z.x||1;y=p.y-z.y||1}
+        dash=z.fire-t<.62;
+      }
+      if(b.charging&&Math.abs(b.y-p.y)<125){x=0;y=p.y>540?-1:1;dash=true}
+    }
+    return {x,y,dash};
+  }
+  const fallback=['damage','power','armor','size','leech','speed','max','regen'];
+  function rate(c){
+    const i=pref.stats.indexOf(c.key),j=fallback.indexOf(c.key);
+    return (i>=0?28-3*i:j>=0?11-j:0)+c.grade*3;
+  }
+  function choose(){
+    while(g.mode==='choice'){
+      require(g.pending>0&&g.options.length>0,'missing card');
+      const count=g.pending;
+      if(g.free&&!g.options.some(c=>pref.stats.includes(c.key)||c.grade>=2))require(g.reroll(),'free reroll');
+      const card=best(g.options,rate);
+      require(g.choose(g.options.indexOf(card))&&g.pending===count-1,'upgrade queue stalled');
+      row.cards.push(card.key);
+    }
+  }
+  function priority(o){
+    if(o.kind==='weapon'){
+      const i=pref.gear.indexOf(o.id);
+      return (g.slots.length<4?110:status(g,o).merge?84:48)+(i<0?0:30-i*3)+o.tier*3;
+    }
+    const i=pref.items.indexOf(o.id);
+    return i>=0?108-3*i:['paper','shell','revive','carbon','static','sharp','collector'].includes(o.id)?55:8+o.tier;
+  }
+  function shop(){
+    require(g.mode==='break'&&g.stock.length===4,'shop missing');
+    row.open=round(g.coins);row.affordable=g.stock.filter(o=>o&&status(g,o).ok).length;
+    for(let cycle=0;cycle<6;cycle++){
+      for(let i=0;i<6&&g.slots.length>=5;i++)if(transact(g,'merge',i))row.manualMerges++;
+      const options=g.stock.filter(o=>o&&status(g,o).ok);
+      const selection=options.length?best(options,priority):null;
+      if(selection&&(priority(selection)>12||g.rolls>=2)){
+        const paid=cost(g,selection);
+        require(transact(g,'buy',g.stock.indexOf(selection)),'rejected purchase');
+        row.bought.push([selection.kind,selection.id,paid]);choose();
+      }else if(!transact(g,'roll'))break;
+    }
+    row.rolls=g.rolls;row.close=round(g.coins);
+    require(!g.debugged&&g.coins>=0&&g.slots.length>=1&&g.slots.length<=6,'invalid shop state');
+  }
+  require(g.slots.length===1&&g.slots[0].id===0&&g.slots[0].tier===1&&!g.coins,'invalid opening');
+  for(let i=1;i<=15;i++){
+    require(g.wave+1===i&&g.mode==='play','wave sequence');
+    const t=g.time,k=g.kills,earned=g.totals.earned;
+    row={wave:i,hits:0,hurt:0,floor:100,affordable:null,bought:[],manualMerges:0,cards:[]};waves.push(row);
+    let steps=0;
+    while(g.mode==='play'&&steps++<240*60){g.step(input());g.events.length=0}
+    row.kills=g.kills-k;row.hurt=round(row.hurt);row.floor=round(row.floor);row.time=round(g.time-t);
+    row.earned=round(g.totals.earned-earned);row.overtime=g.overtime;
+    if(g.mode==='lost'||g.mode==='won'||g.mode==='play')break;
+    choose();shop();g.next();
+  }
+  require(!g.debugged&&Math.abs(g.coins-g.totals.earned+g.totals.spent)<.011,'money drift or debug');
+  const upgrades={};for(const c of g.history)upgrades[c.key]=(upgrades[c.key]||0)+1;
+  const won=g.mode==='won'&&g.wave===14&&stages.size===7;
+  const result={route,seed,mode:g.mode,won,time:round(g.time),wave:g.wave+1,kills:g.kills,level:g.level,revived:g.revived,
+    stages:[...stages],slots:g.slots.map(s=>[s.id,s.tier]),items:g.items,upgrades,
+    stats:Object.fromEntries(keys.map(k=>[k,round(g.p[k])])),totals:g.totals,waves};
+  // Keep a compact ASCII summary below check.py's console cutoff. Add detail=1
+  // in the browser for the full JSON, including transactions and all 23 stats.
+  const heading=`${won?'PASS WON':g.mode==='lost'?'FAIL LOST':'FAIL TIMEOUT'} ${route}/${seed} w${result.wave} l${g.level} t${round(g.time)} $${round(g.totals.earned)}/${round(g.totals.spent)} rev${+!!g.revived}`;
+  const out=[heading,`b ${waves.filter(r=>r.wave%5===0).map(r=>r.time).join('/')}`,
+    `w ${result.slots.map(s=>s.join('.')).join(' ')}`,
+    `u ${Object.entries(upgrades).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k,v])=>k+v).join(' ')}`];
+  for(const k of ['kills','hurt','floor'])out.push(k+' '+waves.map(r=>Math.round(r[k])).join(','));
+  out.push('aff '+waves.map(r=>r.affordable??'-').join(''),'buy '+waves.map(r=>r.affordable===null?'-':r.bought.length).join(''));
+  if(params.has('detail')){document.documentElement.style.whiteSpace='pre-wrap';out.push(JSON.stringify(result,null,2))}
+  document.body.textContent=out.join('\n');
+}
+try{simulate()}catch(e){document.body.textContent='FAIL ERROR '+e.stack}
+</script></body></html>

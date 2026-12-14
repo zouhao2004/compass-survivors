@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="../sheets.css"><link rel="stylesheet" href="../case.css"><link rel="stylesheet" href="../desk.css"><link rel="stylesheet" href="../report.css"><link rel="stylesheet" href="../cover.css"><link rel="stylesheet" href="../finish.css"><body><main><canvas width="1920" height="1080"></canvas><div id="ui"></div></main><script type=module>
+import {Game} from '../src/game.js';
+import {grant} from '../src/items.js';
+import {battle} from '../src/battle.js';
+let now=0,g,tick,count=0,seed=173;Math.random=()=>((seed=seed*16807%2147483647)/2147483647);window.requestAnimationFrame=fn=>tick=fn;
+const step=Game.prototype.step;Game.prototype.step=function(i){g=this;step.call(this,i)};
+const frame=(ms=100)=>tick(now+=ms),key=code=>window.dispatchEvent(new KeyboardEvent('keydown',{code}));
+const find=id=>document.querySelector(`[data-id="${id}"]`),click=id=>find(id).click();
+const wait=seconds=>{for(let i=0;i<Math.round(seconds*10);i++)frame()};
+function ok(v,msg){if(!v)throw Error(msg);count++}
+const bounds=()=>{const area=document.querySelector('main').getBoundingClientRect();return [...document.querySelectorAll('.rp-page button,.rp-summary,.rp-money,.rp-tabs,.rp-tool')].every(el=>{const b=el.getBoundingClientRect();return b.left>=area.left-1&&b.top>=area.top-1&&b.right<=area.right+1&&b.bottom<=area.bottom+1})};
+try{
+ await import('../src/main.js');frame();click('sound');click('start');frame();
+ const demo=location.search.slice(1);const wave=demo==='eraser'?5:demo==='storm'?10:15;
+ key('F2');click('visit:'+wave);frame();ok(g.wave+1===wave&&g.debugged,'jump');
+ g.slots=[0,3,5,7,8,11].map((id,i)=>({id,tier:[2,3,2,1,3,4][i]}));g.rebuild();for(const id of ['static','ring','paper','coffee','pi','timer'])grant(g,id);
+ wait(1.7);ok(g.boss?.hp>0,'spawn');
+ if(demo==='eraser'){wait(1.35)}
+ else if(demo==='storm'){g.boss.hp=g.boss.max*.46;wait(1.7)}
+ else if(demo==='exam'){wait(1.6)}
+ else if(demo==='defeat'){g.p.hp=1;g.add(0,1);frame()}
+ else{
+   for(let i=6;i<=12;i++){const m=g.add(i*.87,390,i);if(i===10){m.hidden=true;m.reveal=.5}if(i===7)m.elite=true}
+   battle(g);wait(1.4);ok(g.hazards.some(h=>h.type==='choice'),'choice painted');
+   key('F2');click('finish');key('F2');frame();ok(g.overtime&&g.boss.hp>0&&!find('next'),'no premature shop');
+   g.boss.hp=g.boss.max*.55;frame();ok(g.boss.stage===2,'math');g.boss.hp=g.boss.max*.24;frame();ok(g.boss.stage===3,'extra');
+   g.hit(g.boss,1e6,'test');frame();ok(g.finale!==null,'rip');
+   if(demo==='finale')wait(1.5);
+   else{
+     for(let i=0;i<195;i++)frame(1000/60);
+     ok(g.mode==='won'&&document.querySelector('.rp-verdict').textContent.includes('考试通过！'),'pass');
+     ok(bounds()&&document.querySelectorAll('.rp-stat').length===23&&document.querySelectorAll('.rp-tool').length===6,'summary');
+     document.querySelector('label[for=rp-bag]').click();ok(document.querySelector('.rp-collection').offsetHeight>0&&document.querySelectorAll('.rp-item').length===6,'inventory');
+     document.querySelector('label[for=rp-stats]').click();
+     if(demo!=='report'){
+       click('start');frame();ok(g.wave===0&&g.totals.damage===0&&!g.debugged&&g.slots.length===1,'restart');
+       g.p.hp=1;g.add(0,1);frame();ok(g.mode==='lost'&&bounds()&&!!document.querySelector('.rp-retry'),'defeat');click('menu');ok(find('start')&&find('arena'),'menu');
+       document.body.textContent=`PASS ${count} campaign UI checks; rendered finale frame by frame`;
+     }
+   }
+ }
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script></body></html>

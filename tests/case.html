@@ -1,0 +1,50 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="../sheets.css"><link rel="stylesheet" href="../case.css"><link rel="stylesheet" href="../desk.css"><link rel="stylesheet" href="../report.css"><link rel="stylesheet" href="../cover.css"><link rel="stylesheet" href="../finish.css"><body><main><canvas width="1920" height="1080"></canvas><div id="ui"></div></main><script type="module">
+import {Game} from '../src/game.js';
+import {reactions,equip,merge,unlock} from '../src/weapons.js';
+let n=0,g,now=0,tick,seed=153;Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+window.requestAnimationFrame=fn=>tick=fn;
+const step=Game.prototype.step;Game.prototype.step=function(i){g=this;step.call(this,i)};
+const frame=(ms=50)=>tick(now+=ms),key=code=>window.dispatchEvent(new KeyboardEvent('keydown',{code}));
+const find=id=>document.querySelector(`[data-id="${id}"]`),click=id=>find(id).click();
+function ok(v,msg){if(!v)throw Error(`${n}: ${msg}`);n++}
+try{
+ await import('../src/main.js');frame();click('sound');click('start');frame();
+ key('KeyB');ok(find('case:buy:0').disabled&&g.slots.length===1,'initial');key('Escape');key('F2');click('openCase');
+ ok(document.querySelectorAll('.wc-stock').length===12&&document.querySelectorAll('.wc-reaction').length===5,'catalog');
+ for(let tier=1;tier<=4;tier++){
+   click(`case:tier:${tier}`);
+   for(let id=0;id<12;id++){
+     click('case:solo:'+id);ok(g.slots.length===1&&g.slots[0].id===id&&g.slots[0].tier===tier,'solo');
+     click('closeCase');key('F2');frame();key('F2');key('KeyB');
+   }
+ }
+ click('case:tier:1');click('case:solo:0');click('case:buy:0');click('case:merge:1');ok(g.slots.length===1&&g.slots[0].tier===2,'merge button');
+ for(const [i,id] of [3,5,7,8,11].entries()){click(`case:tier:${[2,4,3,3,4][i]}`);click('case:buy:'+id)}
+ for(const f of reactions)click('case:unlock:'+f.id);
+ ok(g.slots.length===6&&g.unlocked.size===5&&find('case:buy:2').disabled&&g.debugged,'six slots');
+ const bounds=document.querySelector('main').getBoundingClientRect();
+ ok([...document.querySelectorAll('.wc-page button,.wc-page article,.wc-page .wc-key')].every(el=>{const b=el.getBoundingClientRect();return b.right<=bounds.right+1&&b.bottom<=bounds.bottom+1&&b.left>=bounds.left-1}),'fit');
+ ok([...document.querySelectorAll('.wc-measures')].every(el=>el.scrollWidth<=el.clientWidth+2),'numbers fit');
+ if(location.search!=='?case'){
+   click('closeCase');key('F2');for(let j=0;j<18;j++)frame(100);
+   if(location.search!=='?fight'){
+     const {transact}=await import('../src/shop.js');key('KeyB');click('case:remove:4');ok(g.slots.length===6,'read only');key('KeyB');
+     key('F2');click('cash');click('cash');click('finish');while(g.mode==='choice')click('pick0');click('shop:sell:4');ok(g.slots.length===5,'sale');
+     const money=g.coins;click('shop:buy:0');ok(g.coins<money&&g.slots.length===6&&!find('case:solo:2'),'real purchase');click('next');frame();ok(g.slots.length===6&&g.unlocked.size===5,'carryover');
+     let wins=0;
+     for(let run=0;run<10;run++){
+       const a=new Game(false);
+       for(let wave=0;wave<3;wave++){
+         while(a.mode==='play'){const t=a.time*1.8;a.step(run<5?{}:{x:Math.cos(t),y:Math.sin(t)});a.events.length=0}
+         if(a.mode==='lost')break;
+         while(a.mode==='choice')a.choose(0);
+         if(wave===2&&a.mode==='break'){wins++;break}
+         for(const i of [0,2,1,3]){transact(a,'buy',i);while(a.mode==='choice')a.choose(0)}
+         a.next();
+       }
+     }
+     ok(wins>0,'paid route');document.body.textContent=`PASS ${n} case checks, 48 equipment renders, ${wins}/10 first three waves cleared with purchased stationery`;
+   }
+ }
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script></body></html>

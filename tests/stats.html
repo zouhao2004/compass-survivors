@@ -1,0 +1,69 @@
+<!doctype html><meta charset=utf-8><body>等待测试<script type=module>
+import {Game,TAU} from '../src/game.js';
+import {keys,stats,modifier,armorFactor,damageOf,chances,needXP,draw} from '../src/stats.js';
+let n=0,seed=127;const rand=()=>((seed=seed*16807%2147483647)/2147483647);Math.random=rand;
+function ok(v,msg){if(!v)throw Error(`${n}: ${msg}`);n++}
+function near(x,y){return Math.abs(x-y)<1e-6}
+function blank(){const g=new Game(false);g.spawn=Infinity;g.enemies=[];return g}
+function ticks(g,n){while(n--)g.step()}
+try{
+ ok(keys.length===23,'23 stats');
+ for(const k of keys){const g=blank();let prev=g.p[k];for(let i=0;i<4;i++){
+   const value=g.preview(modifier(k,i));ok(value>prev,`${k} grade ${i}`);prev=value;
+ }g.modify(modifier(k,3));ok(near(prev,g.p[k]),`${k} preview`)}
+ const neg=blank();for(const k of keys)neg.modify({key:k,op:'flat',value:-1e8});
+ ticks(neg,20);ok(keys.every(k=>Number.isFinite(neg.p[k])&&neg.p[k]>=stats[k].min),'negative limits');
+ ok(neg.p.speed>0&&neg.p.base>0&&neg.p.move>0&&neg.p.hp===1,'survival minima');
+ const hi=blank();for(const k of keys)hi.modify({key:k,op:'flat',value:1e6});
+ ok(hi.p.dodge===.75&&hi.p.base*1.6<=416&&hi.p.cdr===.8,'caps');
+ const stack=blank();stack.modify({key:'damage',op:'flat',value:6});stack.modify({key:'damage',op:'percent',value:.1});stack.modify({key:'damage',op:'percent',value:.15});stack.modify({key:'damage',op:'multiply',value:2});
+ ok(stack.p.damage===50,'add and multiply');stack.modify({key:'power',op:'multiply',value:2,when:g=>g.p.hp<50});
+ ok(stack.p.power===1,'condition off');stack.p.hp=30;stack.step();ok(stack.p.power===2&&damageOf(stack.p,50,true,1.5,1.2)===360,'condition and crit');
+ stack.modify({key:'speed',op:'multiply',value:2,until:stack.time+1});ticks(stack,59);ok(near(stack.p.speed,2.4*TAU),'temporary active');stack.step();ok(near(stack.p.speed,1.2*TAU),'expiration');
+ const hp=blank();hp.p.hp=30;hp.modify(modifier('regen'));ticks(hp,120);ok(hp.p.hp===31,'regen');
+ hp.modify({key:'leech',op:'flat',value:1});const e=hp.add(0,700,4);e.hp=9999;for(let i=0;i<24;i++)hp.hit(e,1);ok(hp.p.hp===39,'8/sec');ticks(hp,60);hp.hit(e,1);ok(hp.p.hp===40,'leech window');
+ ok(armorFactor(40)===.5&&armorFactor(-40)===1.5,'armor');
+ for(const a of [-40,40]){const f=blank();f.modify({key:'armor',op:'flat',value:a});f.hurt(20);ok(f.p.hp===(a<0?70:90),'actual armor')}
+ const dodge=blank();dodge.modify({key:'dodge',op:'flat',value:5});Math.random=()=>.74;dodge.hurt(10);ok(dodge.p.hp===100,'evade');Math.random=rand;
+ const kick=blank();kick.modify(modifier('knock'));const k=kick.add(0,200);kick.hit(k,1);ok(near(k.kx,215*1.12),'knock');
+ const geo=blank();geo.modify({key:'geometry',op:'multiply',value:2});geo.modify({key:'cdr',op:'flat',value:.5});ticks(geo,119);ok(!geo.pulse,'early pulse');const mark=geo.add(0,158,4);geo.step();ok(mark.hp===96&&geo.pulse,'geometry damage');
+ const line=blank();line.modify(modifier('duration',3));ticks(line,120);ok(line.time-line.pens[0].trail[0].time>1.9,'ink lifetime');line.modify(modifier('ink',1));const blob=line.add(3,105,2);blob.v=0;line.geometryStep();ok(blob.hp===86,'line damage');line.geometryStep();ok(blob.hp===86,'line cooldown');
+ const money=blank();money.modify(modifier('income'));money.modify(modifier('study'));money.collect({tier:1});ok(money.coins===0&&near(money.xp,5.4),'xp only');money.collect({kind:'coin',value:1});ok(near(money.coins,1.1)&&near(money.xp,5.4),'income only');money.modify(modifier('discount',3));money.settle(false);money.coins=10;const {transact,cost,weaponOffer}=await import('../src/shop.js');money.stock[0]=weaponOffer(6);ok(cost(money,money.stock[0])===9.84&&transact(money,'buy',0)&&near(money.coins,.16)&&money.slots.length===2&&!transact(money,'buy',0),'actual price');
+ const q=blank();q.gainXP(12+18+25+32+4);ok(q.mode==='play'&&q.pending===4&&q.level===5&&q.xp===4,'queue');q.left=.01;q.step();
+ for(let lv=2;lv<=5;lv++){
+   ok(q.queue[0]===lv&&q.mode==='choice'&&q.free,'level');for(let j=0;j<2;j++){
+     ok(q.options.length===4&&new Set(q.options.map(c=>c.key)).size===4,'cards');if(lv===5)ok(q.options.some(c=>c.grade>=2),'guarantee');
+     ok(q.reroll()===(j===0),'free reroll');
+   }
+   const c=q.options[0],expected=q.preview(c.mod);q.choose(0);ok(near(q.p[c.key],expected),'immediate');
+ }
+ ok(q.mode==='break'&&!q.pending&&q.history.length===4,'settled');q.next();ok(q.wave===1&&q.history.length===4,'persist');
+ const rates=chances(0,1,0),boost=chances(200,30,10);ok(rates.join()==='0.65,0.25,0.08,0.02'&&boost[3]>rates[3]&&near(boost.reduce((a,b)=>a+b),1),'rarity normalization');
+ const pool=blank();for(let i=0;i<500;i++){const set=draw(pool,5);if(!set.some(c=>c.grade>=2))throw Error('pity')}
+ const fast=blank();fast.modify({key:'speed',op:'multiply',value:50});fast.p.crit=0;const target=fast.add(Math.PI,105,2);fast.step();ok(target.hp===76,'fast stat sweep');
+ const fresh=blank();ok(fresh.level===1&&fresh.p.speed===TAU*1.2&&fresh.mods.length===0&&!fresh.pending&&fresh.coins===0,'reset');
+ const sim=new Game(false);while(sim.mode==='play'&&sim.time<33)sim.step();
+ ok(sim.mode==='choice'&&sim.pending>0,'first wave');
+ let wins=0,maxWave=1;const runs=[];
+ for(let run=0;run<10;run++){
+   const play=new Game(false);
+   for(let wave=0;wave<3;wave++){
+     maxWave=Math.max(maxWave,wave+1);
+     while(play.mode==='play'){
+       const a=play.time*1.8;
+       play.step(run<5?{}:{x:Math.cos(a),y:Math.sin(a)});play.events.length=0;
+     }
+     if(play.mode==='lost')break;
+     while(play.mode==='choice'){
+       const priority=['damage','power','speed','max','regen','armor','ink','leech','size','crit'];
+       const score=c=>(priority.includes(c.key)?12-priority.indexOf(c.key):0)+c.grade;
+       play.choose(play.options.indexOf(play.options.slice().sort((a,b)=>score(b)-score(a))[0]));
+     }
+     if(wave===2&&play.mode==='break'){wins++;break}
+     transact(play,'buy',0);play.next();
+   }
+   runs.push(`${play.time.toFixed(0)}s/${play.kills}`);
+ }
+ document.body.textContent=`PASS ${n} stats checks; ${runs.join(', ')}; natural 3-wave wins ${wins}/10, reached ${maxWave}; 500 pity draws; stationary wave 1: ${sim.mode}, ${sim.kills} kills, HP ${sim.p.hp}, ${sim.pending} queued`;
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

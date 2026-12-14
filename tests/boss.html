@@ -1,0 +1,41 @@
+<!doctype html><meta charset=utf-8><body>等待测试<script type=module>
+import {Game,DT} from '../src/game.js';
+import {enemy,moveEnemies,separate} from '../src/enemies.js';
+import {waves,telegraph} from '../src/waves.js';
+import {covers,barriers,resolveDanger} from '../src/hazards.js';
+import {rate} from '../src/bosses.js';
+let n=0,seed=793;Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+function ok(v,msg){if(!v)throw Error(`${n} ${msg}`);n++}
+function setup(wave=1){const g=new Game(false);g.wave=wave-1;g.start();g.spawn=Infinity;g.p.immune=999;return g}
+function tick(g,n){while(n--){g.step();g.events.length=0}}
+function boss(wave){const g=setup(wave);tick(g,89);ok(g.boss?.hp>0,`spawn ${wave}`);return g}
+try{
+ ok(waves.length===15&&new Set(waves.map(w=>w.name)).size===15,'pages');
+ ok(waves.filter(w=>w.boss).map(w=>w.index+1).join()==='5,10,15','boss waves');
+ for(const w of waves){
+   const g=new Game(false);g.wave=w.index;g.start();g.step();ok(!g.enemies.length&&g.incoming.length>0,'spawn warning '+w.index);
+   g.left=.01;g.p.hp=32;g.step();
+   if(w.boss)ok(g.mode==='play'&&g.overtime,'overtime');
+   else ok(g.mode==='break'&&g.p.hp===g.p.max&&!g.enemies.length&&!g.incoming.length&&!g.shots.length&&!g.hazards.length,'clean page');
+ }
+ const safe=setup();telegraph(safe,6,{x:960,y:565});tick(safe,45);ok(!safe.enemies.length&&safe.incoming[0].due>safe.time,'move marker');tick(safe,49);ok(safe.enemies.length===1,'delayed spawn');
+ const grid=Array.from({length:150},(_,i)=>enemy(0,48+(i%15)*120,155+Math.floor(i/15)*94));grid[1].x=grid[0].x;const checks=separate(grid);ok(checks<1600&&grid[1].x!==grid[0].x,'spatial neighbours');
+ const ex=setup(),angry=ex.add(0,480,6);ex.step();ok(angry.warn>0&&!angry.rush,'dash warning');tick(ex,43);ok(angry.rush>0&&angry.x<1420,'dash');
+ const bracket=setup(3);bracket.opening=false;bracket.spawnIndex=2;bracket.spawn=0;bracket.step();ok(bracket.incoming.length===2&&bracket.incoming[0].pair===bracket.incoming[1].pair,'paired');tick(bracket,45);ok(bracket.enemies[0].side===-bracket.enemies[1].side,'opposite');
+ const spider=setup();spider.add(0,450,8);spider.step();ok(spider.hazards[0].type==='ink','pool');const pool=spider.hazards[0];spider.p.immune=0;spider.p.x=pool.x;spider.p.y=pool.y;spider.time=pool.fire;resolveDanger(spider);ok(spider.p.hp<100,'pool damage');spider.time=pool.end;resolveDanger(spider);ok(!spider.hazards.length,'pool expiry');
+ const cross=setup();cross.add(0,400,9);tick(cross,120);ok(cross.shots.length===4&&cross.shots.every(s=>Math.abs(s.vx)<.01||Math.abs(s.vy)<.01),'cross volley');
+ const ghost=setup(),ge=ghost.add(0,580,10);ge.wait=0;ghost.step();ghost.hit(ge,9000);ok(ge.hidden&&ge.hp===ge.max,'invisible');tick(ghost,57);ok(ge.reveal>0&&ge.hidden,'silhouette');tick(ghost,54);ok(!ge.hidden,'returned');
+ const clip=setup(),pin=clip.add(0,938,11);pin.aim=0;clip.step();ok(Math.cos(pin.aim)<0,'bounce');
+ const late=setup(14);late.spawnIndex=11;late.spawn=0;late.opening=false;late.step();late.spawn=Infinity;tick(late,65);ok(late.enemies.some(e=>e.elite)&&late.enemies.some(e=>e.type===0&&e.hp>20&&e.v>90&&e.damage>8),'elite mix');
+ const rub=boss(5),r=rub.boss;r.actionIn=0;rub.step();ok(r.charging&&rub.hazards.some(h=>h.type==='line'),'rub warning');
+ const tr=rub.pens[0].trail;tr.push({x:r.x-70,y:r.y,time:rub.time},{x:r.x-55,y:r.y,time:rub.time});const test=tr.at(-1);tick(rub,53);ok(test.erased,'swept erase');
+ r.charging=false;r.actionIn=0;rub.step();ok(rub.incoming.filter(m=>m.type===12).length>=6,'crumb summon');r.actionIn=0;rub.step();ok(rub.hazards.some(h=>h.type==='circle'),'friction');
+ r.hp=r.max/2-1;rub.step();ok(r.stage===2&&r.passes===2,'double charge');const before=rate(rub,r);rub.left=.001;rub.step();ok(rate(rub,r)>before&&rub.mode==='play','accelerated');rub.settle(false);ok(rub.mode==='play','cannot settle alive');rub.hit(r,1e6,'test');rub.step();ok(rub.mode!=='play'&&rub.p.hp===rub.p.max,'boss clear');
+ const spin=boss(10),s=spin.boss;s.actionIn=0;spin.step();tick(spin,42);ok(s.windEnd>spin.time&&spin.p.x>960,'wind');s.actionIn=0;spin.step();tick(spin,38);ok(spin.shots.some(q=>q.kind==='wood'&&q.curve),'storm');s.actionIn=0;spin.step();ok(s.spinEnd>spin.time,'spin');s.actionIn=0;spin.step();const lead=spin.hazards.find(h=>h.type==='lead');ok(!!lead,'obstacles');spin.time=lead.fire+.1;spin.p.x=lead.x;spin.p.y=lead.y;barriers(spin);ok(!covers(lead,spin.p),'physical lead');s.hp=s.max*.4;spin.step();ok(s.stage===2&&s.stormEnd>spin.time&&s.windEnd>spin.time,'combo');
+ const exam=boss(15),b=exam.boss;b.actionIn=0;exam.step();const tiles=exam.hazards.filter(h=>h.type==='choice');ok(tiles.length===12&&tiles.filter(h=>h.safe).length===6,'safe shapes');const green=tiles.find(h=>h.safe);exam.p.immune=0;exam.p.x=green.x+200;exam.p.y=green.y+150;exam.time=green.fire;resolveDanger(exam);ok(exam.p.hp===100,'safe');
+ b.hp=b.max*.6;exam.step();ok(b.stage===2&&exam.incoming.some(m=>m.type===1)&&exam.incoming.some(m=>m.type===3)&&exam.shots.length===15,'calculation');b.hp=b.max*.25;exam.step();ok(b.stage===3&&exam.hazards.some(h=>h.type==='circle'),'bonus circle');b.actionIn=0;exam.step();b.actionIn=0;exam.step();ok(exam.hazards.some(h=>h.type==='poly')&&exam.hazards.filter(h=>h.type==='line').length===2,'bonus shapes');
+ exam.hit(b,1e6,'test');exam.step();ok(exam.finale===0&&exam.mode==='play'&&!exam.enemies.length,'ending');const t=exam.time;tick(exam,192);ok(exam.mode==='won'&&t===exam.time,'time frozen');
+ const stats=setup(),dummy=stats.add(0,550);stats.hit(dummy,800);stats.step();ok(stats.totals.maxHit===20&&stats.totals.damage===20&&stats.totals.length>13,'actual damage and length');
+ document.body.textContent=`PASS ${n} wave/AI/boss checks; ${checks} grid pairs vs 11175 all-pairs`;
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

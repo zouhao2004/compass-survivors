@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="../sheets.css"><link rel="stylesheet" href="../case.css"><link rel="stylesheet" href="../desk.css"><link rel="stylesheet" href="../report.css"><link rel="stylesheet" href="../cover.css"><link rel="stylesheet" href="../finish.css"><body><main><canvas width="1920" height="1080"></canvas><div id="ui"></div></main><script type="module">
+import {Game,TAU} from '../src/game.js';
+let tick,game,now=0,count=0;window.requestAnimationFrame=fn=>tick=fn;
+const step=Game.prototype.step;Game.prototype.step=function(input){game=this;step.call(this,input)};
+function frame(ms=50){tick(now+=ms)}
+const find=id=>document.querySelector(`[data-id="${id}"]`),click=id=>find(id).click(),key=code=>window.dispatchEvent(new KeyboardEvent('keydown',{code}));
+function check(v,label){if(!v)throw Error(label);count++}
+try{
+ await import('../src/main.js');frame();const area=document.querySelector('main').getBoundingClientRect();check(area.width<=innerWidth+1&&area.height<=innerHeight+1,'fit');
+ check(document.querySelector('h1').getBoundingClientRect().right<innerWidth*.56,'title width');click('sound');check(!JSON.parse(localStorage.getItem('compass-v1')).sound,'saved');click('help');click('arena');frame();check(game.arena,'arena');
+ if(location.search==='?preview'){
+   key('Escape');click('menu');click('start');frame();
+   game.level=6;game.queue=[5,6];game.left=.01;
+   const {modifier}=await import('../src/stats.js');
+   game.modify(modifier('speed',1));game.modify(modifier('armor',2));game.modify(modifier('max',0));
+   const offer=game.offer.bind(game);game.offer=()=>{offer();game.options=['crit','speed','duration','max'].map((key,grade)=>({key,grade,mod:modifier(key,grade)}))};frame();
+ }else{
+   game.enemies=[];game.spawn=Infinity;
+   key('KeyD');key('Space');window.dispatchEvent(new PointerEvent('pointerdown'));frame(150);
+   check(game.p.r>105&&Math.abs(game.p.x-1110)<.0001,'move/hold/dash');
+   window.dispatchEvent(new PointerEvent('pointerup'));window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyD'}));frame(150);check(game.p.r===105,'release');
+   key('Tab');check(!!find('resume'),'stats');key('Tab');key('Escape');const t=game.time;frame();check(t===game.time,'paused');
+   click('shake');check(!JSON.parse(localStorage.getItem('compass-v1')).shake,'shake');click('resume');window.dispatchEvent(new Event('blur'));check(!!find('resume'),'blur');click('resume');frame(60000);check(Math.abs(game.time-t-1/60)<1e-7,'no background catch-up');
+   const hidden=Object.getOwnPropertyDescriptor(document,'hidden');Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));check(!!find('resume'),'tab hidden pause');if(hidden)Object.defineProperty(document,'hidden',hidden);else delete document.hidden;const returned=game.time;click('resume');frame(60000);check(Math.abs(game.time-returned-1/60)<1e-7,'tab return no catch-up');
+   const p=game.p;p.speed=TAU*12;p.crit=0;const e=game.add(p.angle+1,105);e.hp=1000;e.v=0;const before=game.time;frame(250);
+   check(Math.abs(game.time-before-.25)<1e-6&&e.hp===958,'4fps sweep '+e.hp);
+   game.p.hp=1;game.add(0,2);frame();check(game.mode==='lost','lost');click('arena');frame();check(game.p.hp===100&&game.arena,'restart');
+   key('Escape');click('menu');click('start');frame();check(!game.arena,'waves');
+   for(let i=0;i<2;i++){
+     game.gainXP(game.need-game.xp);game.gainXP(game.need);game.left=.01;frame();
+     check(document.querySelectorAll('.sticky').length===4&&document.querySelectorAll('.ledger .value').length===23,'cards');
+     check(document.querySelector('.ledger').scrollHeight<=document.querySelector('.ledger').clientHeight,'ledger fit');
+     check([...document.querySelectorAll('.sticky')].every(el=>el.scrollHeight<=el.clientHeight),'card fit '+[...document.querySelectorAll('.sticky')].map(el=>[el.scrollHeight,el.clientHeight,el.lastElementChild.offsetTop+el.lastElementChild.offsetHeight].join('/')));
+     click('refresh');check(find('refresh').disabled,'spent');click('pick0');check(!!document.querySelector('.stamp')&&!find('refresh').disabled,'stamp');click('pick1');click('next');frame();check(game.wave===i+1,'next');
+   }
+   game.left=.01;frame();check(game.mode==='break'&&!find('win'),'third wave shop');click('next');frame();key('Escape');click('menu');
+   click('start');frame();key('F2');check(!!find('inc:armor')&&document.querySelectorAll('.dev .value').length===23,'dev');
+   click('inc:armor');click('dec:move');click('fast');click('level');click('xp');click('cash');click('inc:discount');click('hurt');
+   check(game.p.hp===75&&game.p.armor===2&&game.p.move<260&&game.p.speed>30&&game.pending===3,'dev edits');
+   check(document.querySelector('.dev').getBoundingClientRect().height<=area.height,'dev fits');
+   key('F2');frame();check(game.mode==='play'&&!find('resume'),'close');key('F2');click('finish');while(game.mode==='choice')click('pick0');
+   const {cost}=await import('../src/shop.js');const paid=cost(game,game.stock[0]),funds=game.coins;click('shop:buy:0');check(!game.stock[0]&&!find('shop:buy:0')&&Math.abs(game.coins-funds+paid)<.001,'purchase');click('next');frame();
+   game.p.hp=1;game.p.immune=0;game.p.dodge=0;game.shield=0;game.revived=true;game.add(0,1);frame();check(game.mode==='lost','defeat');click('start');frame();check(game.mods.length===0&&!game.pending&&game.p.hp===100&&game.level===1&&!game.revived&&!game.debugged,'run reset');document.body.textContent=`PASS ${count} UI checks`;
+ }
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script></body></html>

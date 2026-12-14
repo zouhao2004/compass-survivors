@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="../style.css"><body><main><canvas width="1920" height="1080"></canvas></main><script type="module">
+import {Game,DT} from '../src/game.js';
+import {battle} from '../src/battle.js';
+import {paintFragments} from '../src/flourish.js';
+import {grant} from '../src/items.js';
+import {equip,reactions,unlock} from '../src/weapons.js';
+import {enemy} from '../src/enemies.js';
+const send=msg=>fetch('/report',{method:'POST',body:msg});
+window.addEventListener('error',e=>send('FAIL '+e.message));
+let seed=5747;Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+const g=new Game(true);g.spawn=Infinity;g.opening=false;g.enemies=[];g.incoming=[];
+for(const [i,id] of [0,3,4,5,8,11].entries())equip(g,id,4,true,i===0);
+for(const it of ['ever','static','bomb'])grant(g,it);
+for(const spec of reactions)unlock(g,spec.id,true);
+g.modify({key:'speed',op:'multiply',value:3});g.modify({key:'crit',op:'flat',value:.65});g.p.immune=100;
+let count=0;
+function fill(){while(g.enemies.length<300){const a=count++*2.39996323,r=150+(count*79%308);g.enemies.push(enemy(0,960+r*Math.cos(a),580+r*Math.sin(a)))}}
+fill();
+// Force a separate, identical load of 576 visible fragments, even on builds
+// with a much lower limit for normal kills. All use the production painter.
+const batches=Array.from({length:6},(_,j)=>({enemies:g.enemies,particles:Array.from({length:96},(_,i)=>({x:(i*97+j*331)%1890,y:150+(i*47+j*191)%860,size:2+i%6,ink:i%5===0,paper:i%5===1,rubber:i%5===2,life:.33,color:['#725bbb','#198584','#283859'][i%3]}))}));
+const now=()=>performance.now();let logic=0,draw=0,parts=0,combat=0,ink=0,steps=0,lightning=0,bombs=0,trail=0,snapshot;
+const shapes=new Set();
+for(const method of ['combat','geometryStep']){const fn=g[method];g[method]=function(){const t=now();fn.call(this);if(method==='combat')combat+=now()-t;else ink+=now()-t}}
+const hit=g.hit;g.hit=function(e,d,source,...rest){if(source==='lightning')lightning++;if(source==='inkBomb')bombs++;return hit.call(this,e,d,source,...rest)};
+let acc=0,first,last,start,frames=[];
+function frame(ts){
+ first??=ts;last??=ts;
+ if(start===undefined&&ts-first>=2000){start=ts;steps=logic=draw=parts=combat=ink=0}
+ else if(start!==undefined)frames.push(ts-last);
+ acc+=Math.min(.25,(ts-last)*.001);last=ts;let t=now();
+ while(acc>=DT){
+   acc-=DT;g.step({x:Math.cos(g.time*1.7),y:Math.sin(g.time*1.7),hold:g.time%3>1.5});g.events.length=0;fill();steps++;
+   if(!snapshot&&g.time>=8-1e-7)snapshot=[g.kills,g.totals.damage,lightning,bombs].join('/');
+   for(const z of g.zones)if(z.reaction)shapes.add(z.reaction);
+ }
+ logic+=now()-t;t=now();battle(g,false,1,true);draw+=now()-t;t=now();
+ for(const batch of batches){for(const f of batch.particles){f.y=150+(f.y-150+1.2)%860;f.life=.3+.15*Math.sin(g.time*4+f.x)}paintFragments(batch,1)}
+ parts+=now()-t;trail=Math.max(trail,g.pens.reduce((n,w)=>n+w.trail.length,0));
+ if(start===undefined||ts-start<8000)return requestAnimationFrame(frame);
+ const ms=ts-start,n=frames.length,mean=x=>+(x/n).toFixed(2);frames.sort((a,b)=>a-b);
+ const info={fps:mean(0)+ +(n*1000/ms).toFixed(2),avgMs:mean(ms),p50: +frames[n>>1].toFixed(2),p95:+frames[Math.floor(.95*n)].toFixed(2),max:+frames[n-1].toFixed(2),frames:n,elapsedMs:Math.round(ms),steps,logicMs:mean(logic),combatMs:mean(combat),stainsAndGeoMs:mean(ink),drawMs:mean(draw),extraParticlesMs:mean(parts),peakTrailPoints:trail,shapeTypes:shapes.size,at8s:snapshot,alive:g.enemies.length,drops:g.drops.length,visibleExtra:576};
+ const ok=g.enemies.length===300&&g.slots.length===6&&shapes.size===5&&lightning>0&&bombs>0&&!!snapshot&&g.slots.every(s=>s.tier===4)&&Math.abs(g.p.speed/(2*Math.PI)-3.6)<1e-6;
+ send((ok?'PASS ':'FAIL ')+JSON.stringify(info));
+}
+requestAnimationFrame(frame);
+</script></body></html>

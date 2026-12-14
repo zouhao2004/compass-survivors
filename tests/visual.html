@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="../sheets.css"><link rel="stylesheet" href="../case.css"><link rel="stylesheet" href="../desk.css"><link rel="stylesheet" href="../report.css"><link rel="stylesheet" href="../cover.css"><link rel="stylesheet" href="../finish.css"><body><main><canvas width="1920" height="1080"></canvas><div id="ui"></div></main><script type=module>
+import {Game} from '../src/game.js';
+import {equip,unlock} from '../src/weapons.js';
+import {battle} from '../src/battle.js';
+import {createAudio,voiceLimit} from '../src/audio.js';
+import {defaults} from '../src/notebook.js';
+let tick,g,now=0,n=0,seed=277;window.requestAnimationFrame=fn=>tick=fn;
+Math.random=()=>((seed=seed*16807%2147483647)/2147483647);
+const step=Game.prototype.step;Game.prototype.step=function(input){g=this;step.call(this,input)};
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],get=id=>$(`[data-id="${id}"]`),click=id=>get(id).click(),frame=(ms=50)=>tick(now+=ms),esc=()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'}));
+function check(v,name){if(!v)throw Error(`${n} ${name}`);n++}
+const pref=()=>JSON.parse(localStorage.getItem('compass-v1'));
+function fits(sel){const b=$('main').getBoundingClientRect();return all(sel).every(e=>{const a=e.getBoundingClientRect();return a.top>=b.top-1&&a.bottom<=b.bottom+1&&a.left>=b.left-1&&a.right<=b.right+1})}
+function slider(k,v){const el=$(`[data-pref="${k}"]`);el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}
+const mode=location.search.slice(1);
+try{
+ await import('../src/main.js');frame(130);check(all('.cs-note').length===4&&fits('.cs-note,h1,.cs-footer,.cs-audio'),'cover');
+ const canvas=$('canvas'),ctx=canvas.getContext('2d');const h=canvas.toDataURL();frame(1540);check(canvas.toDataURL()!==h,'rotating cover');
+ if(mode==='menu')frame(2490);
+ else if(mode==='guide'){click('guide');click('tool:11')}
+ else if(mode==='settings')click('settings');
+ else if(mode==='help')click('help');
+ else if(mode==='combat'){
+   click('start');frame();g.wave=8;g.start();g.time=8;g.level=12;g.kills=247;g.coins=38.5;g.p.hp=73;g.xp=8;g.shield=20;
+   g.slots=[0,5,4,7,11,8].map((id,i)=>({id,tier:[1,3,2,2,4,3][i]}));g.rebuild();for(const k of ['triangle','ring','fractal'])unlock(g,k,true);
+   for(let i=0;i<12;i++)g.add(i*.53,315+80*(i%3),i);
+   for(let j=0;j<11;j++)frame(100);g.lastKill=g.time;g.combo=9;g.p.cool=1.2;frame();
+ }else{
+   click('guide');check(fits('.nb-guide,.nb-tools button,.nb-detail'),'guide fits');
+   for(let i=0;i<12;i++){click('tool:'+i);check(!!$('.nb-ranks')&&$('.nb-detail').scrollHeight<=$('.nb-detail').clientHeight+1,'tool '+i)}
+   click('book:1');check(all('.nb-items article').length===42&&$('.nb-items').scrollHeight>600,'item list');click('book:2');check(all('.nb-reactions article').length===5&&fits('.nb-reactions article'),'reactions');esc();
+   click('help');check(fits('.nb-help,.nb-help footer button'),'help fits');esc();click('settings');check(fits('.nb-settings,.nb-option,.nb-settings footer button'),'settings fit');
+   for(const k of ['sound','music','numbers','shake']){click(k);check(pref()[k]===false,'saved '+k)}
+   for(const k of ['musicVolume','soundVolume','fx']){slider(k,27);check(pref()[k]===27,'slider '+k)}
+   esc();click('settings');check($('[data-pref="fx"]').value==='27','reopen');click('defaults');check(pref().fx===defaults.fx,'restore');esc();
+   click('start');frame();check(all('main canvas').length===2&&fits('.play-actions button'),'HUD');
+   get('pause').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));frame();check(g.p.r===105,'button does not expand');click('pause');const t=g.time;frame(160);check(t===g.time,'pause');click('settings');click('numbers');slider('fx',0);esc();click('resume');frame();click('stats');check(!!$('.gridstats'),'mouse stats');click('resume');
+   const actual=ctx.fillText.bind(ctx),calls=[];ctx.fillText=(s,...args)=>{calls.push(String(s));actual(s,...args)};
+   g.effect(830,500,7891,'#123');frame();check(!calls.includes('7891'),'numbers off');battle(g,false,1,true);check(calls.includes('7891'),'numbers on');
+   g.hazards.push({type:'circle',x:651,y:331,r:70,fire:g.time+2,end:g.time+3});battle(g,false,0,false);check(ctx.getImageData(651,331,1,1).data[3]>0,'warning at zero fx');
+   g.events.push('clear');frame();check(!$('.nb-salute'),'no confetti at zero');click('pause');click('settings');slider('fx',100);esc();click('resume');g.events.push('clear');frame();check(all('.nb-salute i').length===136,'confetti');
+   const real=window.AudioContext;let audioCtx;
+   window.AudioContext=class extends OfflineAudioContext{constructor(){super(1,48000,48000);audioCtx=this}resume(){return Promise.resolve()}};
+   const sounds=['scratch','turn','tip','erase','kill','boom','crit','xp','pickup','level','refresh','purchase','boss','win','loss'];
+   for(const id of sounds){
+     const rack=createAudio({...defaults});rack.unlock();check(rack.sound(id)&&!rack.sound(id),'gap '+id);
+     const pcm=(await audioCtx.startRendering()).getChannelData(0);check(pcm.some(v=>Math.abs(v)>.00001)&&pcm.every(v=>Number.isFinite(v)&&Math.abs(v)<1),'signal '+id);
+   }
+   for(const music of [true,false]){
+     const bg=createAudio({...defaults,music});bg.unlock();bg.tick('menu',null);
+     const wave=(await audioCtx.startRendering()).getChannelData(0);
+     check(wave.some(v=>Math.abs(v)>.00001)===music,'independent music '+music);
+   }
+   const rack=createAudio({...defaults});rack.unlock();for(let j=0;j<80;j++)for(const id of sounds)rack.sound(id);
+   check(rack.peak<=voiceLimit&&rack.peak>0,'voices');window.AudioContext=real;
+   document.body.textContent=`PASS ${n} visual/audio checks; ${sounds.length} offline Web Audio signals, ${rack.peak} peak voices`;
+ }
+}catch(e){document.body.textContent='FAIL '+e.stack}
+if(!mode)await fetch('/report',{method:'POST',body:document.body.textContent});
+</script></body></html>

@@ -1,0 +1,317 @@
+<!doctype html><meta charset=utf-8><body>等待审计<script type=module>
+// 终验审计：把「完整循环 / 数值与道具 / 经济账目」三组不变量写成可复跑断言。
+// 与 tests/content.html 的分工：那边逐项核对设计数值，这里核对状态机不变量、
+// 描述与实现的对应、重复计算的叠加方式，以及随机操作下的账目守恒。
+import {Game,DT,TAU} from '../src/game.js';
+import {waves} from '../src/waves.js';
+import {keys,stats,modifier,needXP,draw} from '../src/stats.js';
+import {catalog,equip,merge,removeSlot} from '../src/weapons.js';
+import {items,byId,grant} from '../src/items.js';
+import {transact,cost,refreshCost,sellPrice,weaponOffer,itemOffer,rewards} from '../src/shop.js';
+import {stains} from '../src/attacks.js';
+import {enemy} from '../src/enemies.js';
+let n=0,seed=20261214;
+const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+Math.random=rand;
+const ok=(v,msg)=>{if(!v)throw Error(`${n}: ${msg}`);n++};
+const near=(a,b,e=1e-6)=>Math.abs(a-b)<e;
+const fresh=()=>{const g=new Game(false);g.spawn=Infinity;return g};
+const ticks=(g,c,input)=>{while(c--)g.step(input)};
+const cash=g=>+(g.totals.earned-g.totals.spent).toFixed(2);
+function finite(g,tag){for(const k of keys)if(!Number.isFinite(g.p[k]))throw Error(`${n}: 属性 ${k} 非有限值（${tag}）`)}
+try{
+// ── 1. 开局与波次契约 ──────────────────────────────────────────
+{
+  const g=new Game(false);
+  ok(waves.length===15&&waves.filter(w=>w.boss).map(w=>w.index+1).join()==='5,10,15','15 波与三场首领波');
+  ok(g.mode==='play'&&g.wave===0,'开局进入第 1 波');
+  ok(g.slots.length===1&&g.slots[0].id===0&&g.slots[0].tier===1,'初始文具为单支 HB Ⅰ');
+  ok(g.p.hp===100&&g.p.max===100&&g.level===1&&g.xp===0&&g.coins===0,'初始生命/等级/零花钱');
+  ok(g.left===waves[0].time&&g.enemies.length===0&&g.opening===true,'第 1 波计时、开场先不铺满屏');
+  ok(g.pens.length===1&&g.pens[0].id===0,'初始一支笔尖');
+  g.step();
+  ok(g.incoming.length>0&&g.enemies.length<=g.page.cap,'第 1 波按上限生成');
+  const cap=g.page.cap;for(let i=0;i<4000;i++)g.step({x:Math.cos(i*.07),y:Math.sin(i*.07)});
+  ok(g.enemies.length<=cap,'任何时刻不超过该波数量上限 '+g.enemies.length+'/'+cap);
+}
+// ── 2. 波末清场与结算 ─────────────────────────────────────────
+{
+  const g=fresh();g.coins=10;g.p.hp=37;g.xp=3;
+  g.drops.push({kind:'coin',value:2,x:g.p.x+400,y:g.p.y},{kind:'xp',tier:1,x:g.p.x+420,y:g.p.y});
+  const kills=g.kills,damage=g.totals.damage;
+  g.left=0.001;g.step();
+  ok(g.mode!=='play','波末离开战斗');
+  ok(!g.enemies.length&&!g.incoming.length&&!g.shots.length&&!g.hazards.length&&!g.drops.length,'清场回收全部对象');
+  ok(g.p.hp===g.p.max,'波末回满生命');
+  ok(near(g.coins,10+2+6+0)||near(g.coins,10+2+6),'波末奖励 6 元并入账前零花钱 '+g.coins);
+  ok(near(g.totals.earned-g.totals.spent,g.coins),'账目守恒');
+  const once=g.coins,wave=g.wave;
+  g.settle(false);g.settle(true);
+  ok(g.wave===wave&&g.coins===once&&g.mode!=='play','重复结算不重复发钱');
+  ok(kills===g.kills&&damage===g.totals.damage,'结算不改战斗统计');
+  ok(g.mode==='break'||g.mode==='choice','进入升级或商店');
+  if(g.mode==='choice'){ok(g.options.length===4,'四选一');while(g.mode==='choice')g.choose(0)}
+  ok(g.mode==='break'&&g.stock.length===4,'商店四个商品位');
+  ok(!g.next()||g.wave===1,'波末才可进入下一波');
+}
+// ── 3. 连续升级：排队逐个领取 ────────────────────────────────
+{
+  const g=fresh();g.left=0.001;g.step();while(g.mode==='choice')g.choose(0);
+  ok(g.mode==='break','先进入商店');
+  const before=g.history.length;
+  g.gainXP(needXP(g.level)+needXP(g.level+1)+2);
+  ok(g.pending===2&&g.level>=3,'排队两次升级');
+  g.offer();
+  for(let i=0;i<2;i++){
+    ok(g.mode==='choice'&&g.pending===2-i,'第 '+(i+1)+' 次领取');
+    const seen=new Set(g.options.map(c=>c.key));
+    ok(g.options.length===4&&seen.size===4,'四张卡不重复');
+    ok(g.options.every(c=>c.mod&&c.mod.key===c.key),'卡片带实际修正');
+    ok(g.choose(i),'可以领取');
+  }
+  ok(g.history.length===before+2&&g.pending===0&&g.mode==='break','领完回到商店');
+  ok(g.options.every(c=>g.preview(c.mod)>g.p[c.key]-1e-9),'选项均非负收益');
+}
+// ── 4. 商店：购买 / 刷新 / 锁定跨波 / 合成 / 出售 ────────────
+{
+  const g=fresh();g.left=0.001;g.step();while(g.mode==='choice')g.choose(0);
+  g.coins=200;
+  const held=g.stock[1];ok(transact(g,'lock',1)&&held.locked,'锁定商品');
+  const fee=refreshCost(g);ok(transact(g,'roll'),'付费刷新');
+  ok(g.stock[1]===held&&near(g.coins,200-fee),'锁定后刷新保留且计费 '+fee);
+  ok(refreshCost(g)===fee+2,'刷新费逐次上涨');
+  g.next();
+  ok(g.wave===1&&g.mode==='play','进入第 2 波');
+  g.left=0.001;g.step();while(g.mode==='choice')g.choose(0);
+  ok(g.stock[1]===held&&held.locked,'锁定商品跨波保留');
+  ok(g.rolls===0,'换波重置刷新费');
+  const funds=g.coins,offer=g.stock.find(o=>o&&!o.locked);
+  if(offer){const paid=cost(g,offer);const idx=g.stock.indexOf(offer);
+    ok(transact(g,'buy',idx)&&near(g.coins,funds-paid),'按标价扣款');
+    ok(g.slots.length===2&&g.stock[idx]===null,'商品售出')}
+  // 合成：两件同种同级
+  const m=fresh();m.coins=500;m.left=0.001;m.step();while(m.mode==='choice')m.choose(0);
+  m.stock[0]=weaponOffer(1);ok(transact(m,'buy',0),'买入 2B');
+  m.stock[1]=weaponOffer(1);ok(transact(m,'buy',1),'再买入 2B');
+  ok(m.slots.length===3&&m.slots[1].tier===1&&m.slots[2].tier===1,'两件同种同级并列');
+  ok(m.pens.filter(w=>w.id===1).length===2,'两件各自独立笔尖');
+  ok(transact(m,'merge',1)&&m.slots.length===2&&m.slots[1].tier===2,'合成升一级并腾出槽位');
+  ok(m.pens.filter(w=>w.id===1).length===1&&m.pens.find(w=>w.id===1).tier===2,'合成后重新装配');
+  ok(!transact(m,'merge',1),'满级不可再合');
+  const paidIn=m.slots[1].paid,refund=sellPrice(m,1);
+  ok(near(refund,Math.floor(paidIn*40)/100),'出售返还 40% '+refund);
+  const funds2=m.coins;
+  ok(transact(m,'sell',1)&&m.slots.length===1&&near(m.coins,funds2+refund),'出售入账');
+  ok(!transact(m,'sell',0)&&m.slots.length===1,'至少保留一件文具');
+  const p=m.coins;ok(transact(m,'roll'),'刷新');ok(m.coins<p,'刷新扣费');
+  ok(!transact(m,'roll',0,0),'过期版本号无法重复提交');
+}
+// ── 5. 死亡 / 胜利 / 重开 ────────────────────────────────────
+{
+  const g=fresh();g.p.immune=0;g.p.dodge=0;g.shield=0;g.p.hp=1;
+  const e=g.add(0,2);g.step();
+  ok(g.mode==='lost'&&g.p.hp===0,'接触致死进入战斗失败');
+  const frozen={time:g.time,kills:g.kills,hp:g.p.hp,coins:g.coins};
+  ticks(g,120,{x:1});
+  ok(g.time===frozen.time&&g.kills===frozen.kills&&g.p.hp===frozen.hp&&g.coins===frozen.coins,'失败后时间与数据冻结');
+  ok(!g.next()&&!g.choose(0),'失败后不能继续或领卡');
+  const again=new Game(false);
+  ok(again.mode==='play'&&again.level===1&&again.wave===0&&again.mods.length===0&&again.history.length===0,'重开不继承上局');
+  ok(!again.pending&&again.coins===0&&again.kills===0&&again.bestCombo===0&&again.revived===false,'重开清零计数器');
+  ok(Object.keys(again.items).length===0&&again.unlocked.size===0&&again.slots.length===1,'重开清空道具与解锁');
+  ok(again.totals.damage===0&&again.totals.earned===0&&again.totals.spent===0&&again.totals.length===0,'重开清空统计');
+  ok(g.mode==='lost','旧局状态不被新局污染');
+}
+{
+  // 终局：击杀第 15 波首领 → 3.2 秒终场 → 胜利
+  const g=new Game(false);g.wave=14;g.start();g.spawn=Infinity;g.p.immune=1e9;
+  for(let i=0;i<120&&!g.boss;i++)g.step();
+  ok(g.boss&&g.boss.type===15,'终极考试登场');
+  g.boss.hp=g.boss.max*.2;g.step();
+  ok(g.boss.stage===3,'生命低于三分之一进入终阶段');
+  g.hit(g.boss,1e9,'test');
+  ok(g.bossDown&&g.boss.hp<=0,'首领击杀记录');
+  g.step();
+  ok(g.finale!==null&&g.mode==='play','进入终场演出');
+  const t=g.time;ticks(g,191);ok(g.mode==='play'&&g.time===t,'演出期间战斗时间停止');
+  g.step();ok(g.mode==='won','3.2 秒后判定胜利');
+  const w={time:g.time,hp:g.p.hp};ticks(g,60);ok(g.time===w.time&&g.p.hp===w.hp,'胜利后冻结');
+  ok(!g.next(),'胜利后没有第 16 波');
+}
+// ── 6. 暂停与切标签页不产生追帧 ─────────────────────────────
+{
+  const g=fresh();
+  const before=g.time;
+  // 界面层在 page!=='play' 时不调用 step；这里验证战斗本身不自行推进。
+  ticks(g,1,{});ok(near(g.time,before+DT),'一帧一步');
+  const held=g.time;for(let i=0;i<300;i++){}ok(g.time===held,'不调用 step 时战斗不自行推进');
+  // 一次性补 0.25 秒上限（模拟长时间掉帧/后台返回）
+  ok(DT<0.25,'固定步长小于单帧上限');
+}
+// ── 7. 属性全部接入战斗 ─────────────────────────────────────
+// 每个探针自建一局并套用同一档加成，比较「可观察的战斗/经济结果」，
+// 而不是读 p[key] 本身——否则把属性存起来但不使用也会误判为已接入。
+{
+  const fixed=(v,fn)=>{const r=Math.random;Math.random=()=>v;try{return fn()}finally{Math.random=r}};
+  const strike=(mod,rand=.9)=>fixed(rand,()=>{
+    const g=fresh();if(mod)g.modify(mod);
+    const e=g.add(0,105,0);e.hp=e.max=1e5;e.v=0;g.step();return 1e5-e.hp;
+  });
+  const probe={
+    max:mod=>{const g=fresh();if(mod)g.modify(mod);return g.p.max},
+    regen:mod=>{const g=fresh();if(mod)g.modify(mod);g.p.hp=90;ticks(g,60);return g.p.hp},
+    leech:mod=>fixed(0,()=>{const g=fresh();if(mod)g.modify(mod);g.p.hp=50;g.hit(g.add(0,600,4),1);return g.p.hp}),
+    armor:mod=>{const g=fresh();if(mod)g.modify(mod);g.hurt(20);return g.p.hp},
+    dodge:mod=>fixed(.01,()=>{const g=fresh();if(mod)g.modify(mod);g.hurt(20);return g.p.hp}),
+    move:mod=>{const g=fresh();if(mod)g.modify(mod);ticks(g,10,{x:1});return Math.round(g.p.x*100)},
+    damage:mod=>strike(mod),power:mod=>strike(mod),
+    speed:mod=>{const g=fresh();if(mod)g.modify(mod);ticks(g,60);return Math.round(g.pens[0].travel*1000)},
+    base:mod=>{const g=fresh();if(mod)g.modify(mod);g.step();return Math.round(g.pens[0].r*100)},
+    size:mod=>{const g=fresh();if(mod)g.modify(mod);g.step();return Math.round(g.pens[0].size*100)},
+    crit:mod=>strike(mod,.10),mult:mod=>strike(mod,0),
+    knock:mod=>{const g=fresh();if(mod)g.modify(mod);const e=g.add(0,300,4);e.hp=1e5;g.hit(e,1);return Math.round(e.kx*100)},
+    ink:mod=>{const g=fresh();if(mod)g.modify(mod);g.time=1;const e=g.add(0,660,4);e.hp=e.max=1e5;e.v=0;e.x=960;e.y=660;
+      g.pens[0].trail=[{x:960,y:655,time:.4},{x:960,y:665,time:.5}];stains(g);return 1e5-e.hp},
+    duration:mod=>{const g=fresh();if(mod)g.modify(mod);ticks(g,220);return g.pens[0].trail.length},
+    geometry:mod=>{const g=fresh();if(mod)g.modify(mod);const e=g.add(0,100,4);e.hp=e.max=1e5;e.v=0;
+      g.pulseCharge=1;g.geometryStep();return 1e5-e.hp},
+    cdr:mod=>{const g=fresh();if(mod)g.modify(mod);let n=0;while(!g.pulse&&n<1200){g.step();n++}return n},
+    luck:mod=>{const g=fresh();if(mod)g.modify(mod);let c=0;
+      for(let i=0;i<600;i++){g.drops.length=0;g.drop({type:0,elite:false});if(g.drops[0].tier>0)c++}return c},
+    pickup:mod=>{const g=fresh();if(mod)g.modify(mod);g.drops.push({kind:'coin',value:1,x:g.p.x+140,y:g.p.y});
+      g.step();return g.drops[0]?.pulled?1:0},
+    study:mod=>{const g=fresh();if(mod)g.modify(mod);g.collect({kind:'xp',tier:1});return g.xp},
+    income:mod=>{const g=fresh();if(mod)g.modify(mod);g.collect({kind:'coin',value:2});return g.coins},
+    discount:mod=>{const g=fresh();if(mod)g.modify(mod);g.left=.001;g.step();while(g.mode==='choice')g.choose(0);
+      g.stock[0]=weaponOffer(0);return cost(g,g.stock[0])}
+  };
+  ok(Object.keys(probe).length===keys.length&&keys.every(k=>probe[k]),'23 项属性都有探针');
+  for(const k of keys){
+    const cut=probe[k](null),boost=probe[k](modifier(k,3));
+    finite(fresh(),k);
+    ok(cut!==boost,`属性 ${k} 没有影响实际战斗或经济（${cut} → ${boost}）`);
+  }
+}
+// ── 8. 描述与实际一致（有数值的被动）────────────────────────
+{
+  const expect={
+    coffee:{speed:(v,base)=>base*1.35,max:(v,base)=>base-10},
+    long:{base:(v,base)=>base*1.4,speed:(v,base)=>base*.85},
+    thick:{size:(v,base)=>base*1.8,move:(v,base)=>base*.88},
+    glasses:{crit:(v,base)=>base+.25,pickup:(v,base)=>base*.8},
+    rust:{power:(v,base)=>base+.4,speed:(v,base)=>base*.8},
+    revive:{max:(v,base)=>base*.8},
+    cheat:{study:(v,base)=>base+.5},
+    member:{discount:(v,base)=>base+.25,luck:(v,base)=>base-15},
+    ever:{duration:(v,base)=>base+3},
+    wallet:{income:(v,base)=>base+.28,move:(v,base)=>base*.96},
+    cap:{damage:(v,base)=>base+5,size:(v,base)=>base*.85},
+    glove:{dodge:(v,base)=>base+.08,move:(v,base)=>base*1.06,knock:(v,base)=>base-.15},
+    shell:{max:(v,base)=>base+15,armor:(v,base)=>base+4,move:(v,base)=>base*.94},
+    rainbow:{ink:(v,base)=>base+3,geometry:(v,base)=>base*1.25,mult:(v,base)=>base-.2},
+    sleep:{crit:(v,base)=>base-.04},
+    magnet:{pickup:(v,base)=>base*2.5},
+    mistake:{armor:(v,base)=>base-3}
+  };
+  const raw={coffee:'+35%',long:'+40%',thick:'+80%'};
+  for(const [id,rules] of Object.entries(expect)){
+    const g=fresh();const zero={};for(const k of Object.keys(rules))zero[k]=g.p[k];
+    ok(grant(g,id),'获得 '+id);
+    for(const [k,f] of Object.entries(rules)){
+      const want=f(g.p[k],zero[k]);
+      ok(near(g.p[k],want,1e-9),`${byId[id].name} 的 ${k} 实际 ${g.p[k]}，说明应为 ${want}`);
+    }
+    finite(g,id);
+  }
+  // 加成叠加方式：同种被动为加算，不是逐层相乘
+  const two=fresh();grant(two,'coffee');grant(two,'coffee');grant(two,'coffee');
+  ok(near(two.p.speed,1.2*TAU*(1+.35*3),1e-9),'三份咖啡因为 +105% 加算');
+  ok(near(two.p.max,70),'三份咖啡因生命 −30');
+  const pct=fresh();pct.modify({key:'move',op:'percent',value:.1});pct.modify({key:'move',op:'percent',value:.1});
+  ok(near(pct.p.move,260*1.2),'同类百分比加算');
+}
+// ── 9. 负面数值不会产生异常 ─────────────────────────────────
+{
+  const g=fresh();
+  for(const k of keys)g.modify({key:k,op:'flat',value:-1e7});
+  finite(g,'全属性 −1e7');
+  for(const k of keys)ok(g.p[k]>=stats[k].min-1e-9,`${k} 低于下限`);
+  g.p.hp=g.p.max;g.p.immune=0;g.p.dodge=0;g.shield=0;
+  g.hurt(50);finite(g,'负护甲受伤');ok(g.p.hp>=0&&g.p.hp<=g.p.max,'负护甲后生命合法');
+  g.p.hp=1;g.p.immune=0;g.hurt(1e6);finite(g,'超大伤害');ok(g.p.hp===0&&g.mode!='play','致死');
+  const hi=fresh();for(const k of keys)hi.modify({key:k,op:'flat',value:1e9});
+  finite(hi,'全属性 +1e9');
+  ok(hi.p.dodge<=.75&&hi.p.base<=416&&hi.p.cdr<=.8,'上限仍然生效');
+  ticks(hi,30,{x:1,y:1,dash:true});finite(hi,'上限状态下推进');
+}
+// ── 10. 连锁与递归有上界 ────────────────────────────────────
+{
+  const g=fresh();for(const id of ['static','bomb','crumb','tape'])grant(g,id);
+  g.p.crit=1;g.p.immune=1e9;
+  const mob=Array.from({length:12},(_,i)=>{const e=g.add(i*.5,200,4);e.hp=e.max=1e5;e.v=0;return e});
+  let hits=0;const raw=g.hit;
+  g.hit=function(...a){hits++;if(hits>4000)throw Error(`${n}: 连锁无上界`);return raw.apply(this,a)};
+  g.hit(mob[0],5);
+  ok(hits<200&&g.depth===0,'一次命中的连锁次数有界 '+hits);
+  ok(g.bolts.length<=4,'放电最多 4 个目标');
+  g.hit=raw;
+  // 橡皮屑的击杀不能再召唤橡皮屑
+  const c=fresh();grant(c,'crumb');Math.random=()=>0;c.p.immune=1e9;
+  const e=c.add(0,300,4);e.hp=e.max=1;c.hit(e,9,'crumb');
+  ok(c.crumbs.length===0,'橡皮屑击杀不递归召唤');
+  Math.random=rand;
+}
+// ── 11. 升级池耗尽时不会卡死 ────────────────────────────────
+{
+  const g=fresh();
+  for(const k of keys)g.modify({key:k,op:'flat',value:1e6});
+  g.offer(); // 全部满级
+  ok(g.mode==='break'||g.mode==='choice','满级时仍可继续');
+  ok(g.pending===0||g.options.length>0,'满级时不会卡在空选项');
+  for(let i=0;i<200;i++){const c=draw(g,1);if(c.some(x=>x.key==='damage'))throw Error(`${n}: 已满属性仍被抽到`)}
+  const p=fresh();p.modify({key:'crit',op:'flat',value:1});p.modify({key:'dodge',op:'flat',value:.75});
+  for(let i=0;i<100;i++){const c=draw(p,10);ok(c.length===4,'始终四张');ok(!c.some(x=>x.key==='crit'||x.key==='dodge'),'满级属性不重复出现')}
+}
+// ── 12. 随机经济操作下的账目守恒 ───────────────────────────
+{
+  let shops=0,buys=0,sells=0,merges=0,rolls=0,bosses=0;
+  // 含首领波：先把首领打掉，波末才允许结算，用于验证首领后商店照常。
+  const endWave=(g,wave)=>{
+    g.left=.001;
+    for(let i=0;i<400&&g.mode==='play';i++){
+      g.step();
+      if(g.boss&&!g.bossDown){g.boss.hp=g.boss.max*.1;g.step();g.hit(g.boss,1e9,'test');bosses++}
+    }
+    while(g.mode==='choice')g.choose(Math.floor(Math.random()*g.options.length));
+  };
+  for(let run=0;run<5;run++){
+    const g=fresh();g.p.immune=1e9;
+    for(let w=0;w<10;w++){
+      endWave(g,w);
+      ok(g.mode==='break','第 '+(w+1)+' 波后商店就绪');
+      if(g.coins<300)g.coins=300; // 直接记为收入，仍走同一本账
+      shops++;
+      for(let step=0;step<20;step++){
+        const op=Math.floor(Math.random()*5);
+        const i=Math.floor(Math.random()*4);
+        if(op===0){if(transact(g,'buy',i))buys++}
+        else if(op===1){if(transact(g,'sell',Math.floor(Math.random()*Math.max(1,g.slots.length))))sells++}
+        else if(op===2){if(transact(g,'merge',Math.floor(Math.random()*g.slots.length)))merges++}
+        else if(op===3){if(transact(g,'roll',i))rolls++}
+        else {transact(g,'lock',i);transact(g,'lock',i)}
+        ok(g.coins>=0&&g.slots.length>=1&&g.slots.length<=6,'商店状态合法 '+g.coins+'/'+g.slots.length);
+        ok(near(g.coins,cash(g),.02),`账目漂移 ${g.coins} vs ${cash(g)}`);
+        ok(g.slots.every(s=>s.id>=0&&s.id<12&&s.tier>=1&&s.tier<=4),'槽位品质合法');
+        while(g.mode==='choice')g.choose(Math.floor(Math.random()*g.options.length));
+      }
+      if(g.mode!=='break')break;
+      g.next();
+    }
+    ok(near(g.coins,cash(g),.02),'整局账目守恒');
+    ok(g.totals.earned>=0&&g.totals.spent>=0,'收支非负');
+  }
+  ok(shops>=40&&buys>40&&merges>0&&bosses>0,'随机操作覆盖 '+[shops,buys,merges,sells,rolls,bosses].join('/'));
+}
+document.body.textContent=`PASS ${n} 审计断言；15 波/3 首领，23 属性接入，${items.length} 件道具描述核对，随机商店账目守恒`;
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script></body></html>

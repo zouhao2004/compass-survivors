@@ -1,0 +1,171 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>内容独立验收 · 圆规幸存者</title><body>正在验收…<script type="module">
+// Standalone deterministic checks. Failures do not prevent later cases running.
+import {Game,DT,TAU} from '../src/game.js';
+import {stats,modifier,chances,draw,needXP} from '../src/stats.js';
+import {catalog,reactions,merge} from '../src/weapons.js';
+import {items,byId,grant} from '../src/items.js';
+import {cost,transact,weaponOffer,itemOffer,sellPrice} from '../src/shop.js';
+import {contact,stains,weaponStep} from '../src/attacks.js';
+import {triggerReactions,resolveZones,contains} from '../src/geometry.js';
+import {moveEnemies,erase} from '../src/enemies.js';
+import {tickEffects} from '../src/events.js';
+import {director} from '../src/waves.js';
+const errors=[],passed=[],nativeRandom=Math.random;let assertions=0;
+const fixed=x=>{Math.random=()=>x};
+function test(label,body){fixed(.999);try{body();passed.push(label)}catch(e){errors.push(`${label}: ${e.message}`)}finally{Math.random=nativeRandom}}
+function check(v,n){assertions++;if(!v)throw Error(n)}
+function eq(actual,expected,n='值'){check(typeof expected==='number'?Number.isFinite(actual)&&Math.abs(actual-expected)<1e-6:actual===expected,`${n} 期望 ${expected}，实际 ${actual}`)}
+function empty(...ids){const g=new Game(false);g.spawn=Infinity;for(const id of ids)check(grant(g,id),'获取失败 '+id);return g}
+function put(g,...pairs){g.slots=pairs.map(([id,tier=1])=>({id,tier,paid:0}));g.rebuild();return g.pens[0]}
+function actor(g,r=560,a=0){const e=g.add(a,r);e.max=e.hp=100000;e.v=0;return e}
+function ticks(g,n,input={}){for(let i=0;i<n;i++)g.step(input)}
+function add(g,key,value,op='flat'){g.modify({key,value,op})}
+function strike(g,w,e){const before=e.hp;contact(g,w,e);return before-e.hp}
+function trail(g,w,e){w.trail=[{x:e.x-12,y:e.y,time:g.time-.4},{x:e.x+12,y:e.y,time:g.time-.3}]}
+function shop(...ids){const g=empty(...ids);g.settle(false);g.coins=700;return g}
+const buy=(g,i=0)=>transact(g,'buy',i);
+// A: replicated specification, not calculated from the values under test.
+const expectedStats={
+ max:[100,10,15,22,32],regen:[0,.5,.8,1.3,2],leech:[0,4,7,11,17],armor:[0,2,3,5,8],dodge:[0,3,5,8,12],move:[260,4,7,10,15],
+ damage:[14,2,3,5,8],power:[1,6,10,15,22],speed:[1.2*TAU,8,12,18,26],base:[105,6,10,16,24],size:[15,10,15,25,40],crit:[.05,3,5,8,12],mult:[2,15,25,40,65],knock:[1,12,20,32,50],
+ ink:[2,1,2,4,7],duration:[1.5,.3,.5,.8,1.2],geometry:[1,12,20,32,50],cdr:[0,5,8,13,20],luck:[0,5,8,12,20],pickup:[100,20,35,55,85],study:[1,8,13,20,32],income:[1,10,16,25,40],discount:[0,5,8,12,18]
+};
+test('A00 数量',()=>{eq(Object.keys(stats).length,23);eq(catalog.length,12);eq(items.length,42)});
+for(const [k,[v,...inc]] of Object.entries(expectedStats))test('数值 '+k,()=>{
+ const unit=['max','regen','armor','damage','ink','duration','luck','pickup'].includes(k)?1:['move','speed','base','size'].includes(k)?v/100:.01;
+ for(let i=0;i<4;i++){const g=empty();eq(g.p[k],v,'初始');const m=modifier(k,i);eq(g.preview(m),v+inc[i]*unit,'预览');g.modify(m);eq(g.p[k],v+inc[i]*unit,'生效')}
+});
+test('A01 生命',()=>{const g=empty();g.p.hp=36;g.modify(modifier('max',2));eq(g.p.hp,58);add(g,'max',-80);eq(g.p.hp,42);add(g,'max',-90);eq(g.p.hp,1)});
+test('A02 恢复余量',()=>{const g=empty();g.p.hp=90;add(g,'regen',1.3);ticks(g,59);eq(g.p.hp,91);ticks(g,41);eq(g.p.hp,92);ticks(g,500);eq(g.p.hp,100)});
+test('A03 吸血窗口',()=>{const g=empty();add(g,'leech',.25);g.p.hp=10;const e=actor(g);fixed(.25);g.hit(e,1);eq(g.p.hp,10);fixed(.249);for(let i=0;i<15;i++)g.hit(e,1);eq(g.p.hp,18);ticks(g,59);g.hit(e,1);eq(g.p.hp,18);g.step();g.hit(e,1);eq(g.p.hp,19);e.hp=0;g.hit(e,1);eq(g.p.hp,19)});
+test('A04 护甲弹幕',()=>{for(const a of [2,-40,40,1000,-500]){const g=empty();add(g,'armor',a);g.shots.push({x:g.p.x,y:g.p.y,vx:0,vy:0,life:1,damage:8});g.step();eq(100-g.p.hp,Math.round(800*(1-a/(40+Math.abs(a))))/100)}});
+test('A05 闪避阈值',()=>{const g=empty();add(g,'dodge',1);fixed(.749);g.hurt(8);eq(g.p.hp,100);ticks(g,20);fixed(.75);g.hurt(8);eq(g.p.hp,92)});
+test('A06 实际移速',()=>{const g=empty();add(g,'move',.15,'percent');ticks(g,60,{x:1});eq(g.p.x,1259);ticks(g,9,{dash:true,x:1});eq(g.p.x,1409);add(g,'move',-9,'percent');ticks(g,60,{x:-1});eq(g.p.x,1344)});
+test('A07 基础伤害',()=>{const g=empty();add(g,'damage',5);const w=put(g,[1,2]);eq(strike(g,w,actor(g)),54,'(28+5)×1.65')});
+test('A08 四伤害源',()=>{const g=empty();add(g,'power',.5);const e=actor(g);for(const kind of ['tip','brace','ink','geometry']){const hp=e.hp;g.hit(e,20,kind);eq(hp-e.hp,30,kind)}});
+test('A09 转速',()=>{const g=empty();g.modify(modifier('speed',3));ticks(g,60);eq(g.pens[0].travel/TAU,1.512);add(g,'speed',-3,'percent');const a=g.pens[0].travel;ticks(g,60);eq((g.pens[0].travel-a)/TAU,.2)});
+test('A10 上下限',()=>{const g=empty();add(g,'base',900);ticks(g,80,{hold:true});eq(g.pens[0].r,416);add(g,'base',-9000);ticks(g,90);eq(g.pens[0].r,42)});
+test('A11 碰撞外缘',()=>{for(const [delta,dmg] of [[0,0],[.4,14]]){const g=empty();add(g,'size',delta,'percent');const e=actor(g,144);g.step();eq(100000-e.hp,dmg)}});
+test('A12 暴击界线',()=>{const g=empty();add(g,'crit',.2);const e=actor(g);fixed(.249);eq(strike(g,g.pens[0],e),28);fixed(.25);eq(strike(g,g.pens[0],e),14)});
+test('A13 暴伤',()=>{const g=empty();add(g,'crit',1);add(g,'mult',.65);eq(strike(g,g.pens[0],actor(g)),37)});
+test('A14 击退',()=>{const g=empty();add(g,'knock',.5);for(const [kind,v] of [['tip',322.5],['brace',142.5],['ink',0]]){const e=actor(g);g.hit(e,3,kind);eq(e.kx,v)}});
+test('A15 独立墨迹',()=>{const g=empty(),e=actor(g);add(g,'ink',4);put(g,[0],[0]);for(const w of g.pens)trail(g,w,e);stains(g);stains(g);eq(e.hp,99988);g.time=.4;stains(g);eq(e.hp,99988);g.time=.5;stains(g);eq(e.hp,99976)});
+test('A16 过期与擦除',()=>{const g=empty(),e=actor(g,105);add(g,'duration',-1.2);ticks(g,64);const w=g.pens[0];check(w.trail.every(p=>p.time>=g.time-.3000001),'过期点未清理');g.time=2;trail(g,w,e);erase(e,[w]);const hp=e.hp;stains(g);eq(hp,e.hp)});
+test('A17 几何强度',()=>{const g=empty();add(g,'geometry',.5);const e=actor(g,90);g.pulseCharge=1;g.geometryStep();eq(e.hp,99982)});
+test('A18 冷却上下限',()=>{for(const [cd,n] of [[9,48],[-9,480]]){const g=empty();add(g,'cdr',cd);ticks(g,n-1);check(!g.pulse,'提前触发');g.step();check(!!g.pulse,'没有触发')}});
+test('A19 幸运',()=>{for(const [luck,tier] of [[0,0],[100,1]]){const g=empty();add(g,'luck',luck);fixed(.32);g.drop(actor(g));eq(g.drops[0].tier,tier)}const a=chances(0,1,0);for(const args of [[50,1,0],[0,5,0],[0,1,4]]){const b=chances(...args);check(b[2]>a[2]&&b[3]>a[3],'品质未提高');eq(b.reduce((x,y)=>x+y,0),1)}});
+test('A20 拾取范围',()=>{const g=empty();add(g,'pickup',20);g.drops.push({kind:'coin',value:2,x:1080,y:565},{kind:'xp',tier:1,x:1080.1,y:565});ticks(g,15);eq(g.coins,2);eq(g.xp,0);eq(g.drops.length,1)});
+test('A21 学习效率',()=>{const g=empty();add(g,'study',.13);for(let i=0;i<4;i++)g.collect({kind:'xp',tier:1});eq(g.xp,10.6);eq(g.pending,1);eq(g.coins,0)});
+test('A22 收益',()=>{const g=empty();add(g,'income',.16);g.collect({kind:'coin',value:3});eq(g.coins,3.48);eq(g.xp,0);check(!stats.income.desc.includes('知识碎片附带'),'知识碎片不附带零钱')});
+test('A23 折扣',()=>{const g=shop();add(g,'discount',1);g.stock[0]=weaponOffer(0);eq(cost(g,g.stock[0]),2);check(buy(g),'未购');eq(g.coins,698);transact(g,'roll');eq(g.coins,696)});
+test('A23 分币舍入',()=>{const g=shop();g.slots.push({id:1,tier:2,paid:41.4});eq(sellPrice(g,1),16.56)});
+test('低血条件重算',()=>{const g=empty();g.modify({key:'power',op:'multiply',value:2,when:h=>h.p.hp<=h.p.max/2});g.hurt(50);g.step();eq(strike(g,g.pens[0],actor(g)),28);g.heal(1);g.step();eq(strike(g,g.pens[0],actor(g)),14)});
+test('上限去重',()=>{const g=empty();add(g,'crit',1);add(g,'dodge',.75);for(const r of [0,.5,.999]){fixed(r);const c=draw(g,10);eq(c.length,4);check(!c.some(x=>['crit','dodge'].includes(x.key))&&c.some(x=>x.grade>=2),'卡池或保底异常')}});
+// B: Assemble each type using three real merge transitions, not a pre-built IV slot.
+const weaponSpec=[['HB铅笔',14,1,105,15],['2B铅笔',28,.7,112,24],['自动铅笔',8,1.6,98,12],['红色中性笔',11,1.08,119,14],['蓝色钢笔',16,.95,139,16],['荧光笔',8,.92,127,18],['毛笔',24,.78,154,20],['橡皮擦',12,-.88,87,25],['三角尺',18,.85,148,27],['直尺',22,.72,229,10],['量角器',17,.64,151,20],['小圆规',10,.84,146,13]];
+function fused(id){const g=empty();put(g,[id]);for(let tier=1;tier<=3;tier++){g.slots.push({id,tier});check(merge(g,0),'merge');eq(g.slots.length,1);eq(g.slots[0].tier,tier+1)}return g}
+for(const [id,[name,damage,speed,radius,size]] of weaponSpec.entries())test('base-'+name,()=>{
+ const g=empty();put(g,[id]);const cfg=catalog[id];eq(cfg.name,name);eq(cfg.radius,radius);eq(cfg.size,size);eq(cfg.speed,speed);
+ for(let tier=1;tier<=4;tier++){
+   const w=g.pens[0],before=w.size;eq(w.tier,tier);eq(strike(g,w,actor(g)),Math.round(damage*[1,1.65,2.7,4.5][tier-1]));
+   g.slots.push({id,tier});check(merge(g,0)===(tier<4),'tier gate');if(tier<4)check(g.pens[0].size>before,'quality size');
+ }
+ const sim=empty();const w=put(sim,[id]);sim.step();eq(w.travel,Math.abs(speed)*TAU*1.2*DT);
+ put(sim,[id],[(id+1)%12]);check(!merge(sim,0),'different type');put(sim,[id],[id,2]);check(!merge(sim,0),'different tier');
+});
+test('B01 HB',()=>{const g=fused(0);eq(g.pens.length,2);eq(g.pens[0].x+g.pens[1].x,1920);const a=actor(g,105),b=actor(g,105,Math.PI);g.step();eq(100000-a.hp,63);eq(100000-b.hp,63)});
+test('B02 2B',()=>{const g=fused(1),w=g.pens[0],e=actor(g),e2=actor(g,520);eq(strike(g,w,e),126);check(e.kx>215*1.8,'force');strike(g,w,e);eq(g.zones.length,1);resolveZones(g);resolveZones(g);eq(100000-e2.hp,57);g.time=.36;strike(g,w,e);eq(g.zones.length,2)});
+test('B03 automatic',()=>{const g=fused(2),w=g.pens[0],a=actor(g),b=actor(g,720);eq(strike(g,w,a),36);eq(strike(g,w,a),46);eq(strike(g,w,a),55);check(w.boostUntil>0,'boost');eq(strike(g,w,b),36);ticks(g,98);eq(w.travel-w.prior,1.6*1.2*TAU/60);fixed(.199);eq(strike(g,w,a),72);fixed(.201);eq(strike(g,w,b),36)});
+test('B04 red timing',()=>{const g=empty(),w=put(g,[3]),e=actor(g);add(g,'knock',-1);strike(g,w,e);ticks(g,60);strike(g,w,e);ticks(g,120);eq(e.red.length,1);eq(100000-e.hp,42);ticks(g,60);eq(e.red.length,0);eq(100000-e.hp,46)});
+test('B04 full stack',()=>{const g=fused(3),w=g.pens[0],e=actor(g);for(let i=0;i<4;i++)strike(g,w,e);eq(g.zones.length,0);for(let i=0;i<3;i++){g.time+=.1;strike(g,w,e);eq(g.zones.length,i+1);eq(e.red.length,5);check(e.red.every(s=>Math.abs(s.end-g.time-3)<1e-7),'refresh')}check(/每(次|击)|后续命中|后续每/.test(w.cfg.legend),'full-stack legend ambiguous')});
+test('B05 blue',()=>{const g=fused(4),w=g.pens[0],origin=actor(g),outer=actor(g,680);fixed(.53);strike(g,w,origin);eq(g.zones.length,0);fixed(.51);strike(g,w,origin);strike(g,w,origin);eq(g.zones.length,2);resolveZones(g);eq(outer.hp,100000);g.time=.18;resolveZones(g);eq(100000-outer.hp,72);g.time=.23;strike(g,w,origin);eq(g.zones.length,4);ticks(g,10);check(w.r!==139,'radius wave')});
+test('B06 neon',()=>{const g=fused(5),w=g.pens[0],e=actor(g,180);add(g,'ink',-2);g.time=1;w.trail=[{x:1120,y:565,time:.3},{x:1160,y:565,time:.5},{x:1140,y:545,time:.98},{x:1140,y:585,time:1}];weaponStep(g);weaponStep(g);eq(g.zones.length,1);eq(g.zones[0].x,1140);eq(g.zones[0].y,565);stains(g);eq(100000-e.hp,23);e.v=90;moveEnemies(g);eq(e.ox-e.x,.66);g.time=1.71;moveEnemies(g);eq(e.ox-e.x,1.5)});
+test('B07 brush',()=>{const g=fused(6),w=g.pens[0];ticks(g,64);eq(g.zones.length,0);g.step();eq(g.zones.length,2);eq(g.zones[0].x+g.zones[1].x,2*g.p.x);eq(g.zones[0].y+g.zones[1].y,2*g.p.y);check(w.r!==154,'extension');ticks(g,63);eq(g.zones.length,0);g.step();eq(g.zones.length,2)});
+test('B08 eraser',()=>{const g=fused(7),w=g.pens[0];const shot={x:w.x,y:w.y,vx:0,vy:0,life:2};g.shots=[{...shot},{...shot},{...shot,protected:true}];g.step();check(w.a<0,'reverse');eq(g.shots.length,1);check(g.shots[0].protected,'protected');eq(g.zones.length,1);const e=actor(g);strike(g,w,e);check(e.kx>215*1.95,'knock')});
+test('B09 triangle',()=>{const g=fused(8);ticks(g,19);eq(g.zones.length,0);g.step();eq(g.zones.length,2);const [a,b]=g.zones;eq(a.x+b.x,1920);eq(a.y+b.y,1130);check(contains(a,a)&&!contains(a,b),'real triangle');const e=actor(g);e.x=a.x;e.y=a.y;g.time=a.fire;resolveZones(g);eq(100000-e.hp,58)});
+test('B09 high speed',()=>{const g=empty();put(g,[8]);add(g,'speed',50,'multiply');g.step();eq(g.zones.length,2,'120 deg per stamp');eq(new Set(g.zones.map(z=>Math.round(z.y))).size,2,'distinct stamps')});
+test('B10 ruler',()=>{const g=fused(9);add(g,'knock',-1);add(g,'ink',-2);const x=actor(g,160),y=actor(g,160,Math.PI),far=actor(g,240,Math.PI);g.step();eq(100000-x.hp,99);eq(100000-y.hp,99);eq(far.hp,100000);ticks(g,10);eq(100000-x.hp,99);ticks(g,25);eq(100000-x.hp,198);eq(100000-y.hp,198)});
+test('B11 sector',()=>{const g=fused(10);ticks(g,19);eq(g.zones.length,0);g.step();eq(g.zones.length,2);const [a,b]=g.zones;eq(Math.cos(a.angle-b.angle),-1);const t=actor(g,162,Math.PI/2),side=actor(g,160);g.time=a.fire;resolveZones(g);eq(100000-t.hp,73);eq(side.hp,100000)});
+test('B11 high speed',()=>{const g=empty();put(g,[10]);add(g,'speed',50,'multiply');ticks(g,2);eq(g.zones.length,3,'fan per reversal');check(g.zones.some(z=>z.angle<0)&&g.zones.some(z=>z.angle>0),'both sides')});
+test('B12 nested',()=>{const g=fused(11),w=g.pens[0];eq(w.links.length,2);ticks(g,12);const [a,b]=w.links;eq(Math.hypot(a.x-g.p.x,a.y-g.p.y),146);eq(Math.hypot(b.x-a.x,b.y-a.y),48);eq(Math.hypot(w.x-b.x,w.y-b.y),25);eq(Math.cos(w.travel*-2.25),(b.x-a.x)/48);eq(Math.sin(w.travel*3.7),(w.y-b.y)/25)});
+// C: Include a real item transaction for each entry, its cap and a rejected duplicate.
+const itemKeys='coffee long thick mistake glasses rust revive cheat member ocd carbon ever static sharp pi triangle star ring crumb bomb tape paper magnet timer last collector focus circle fractal bank wallet recycle clip bell wind patch sleep cap glove rainbow shell plane'.split(' ');
+const itemNames='咖啡因 加长圆规 超粗笔芯 错题本 学霸眼镜 生锈关节 过期修正液 作弊小抄 黑心文具店会员 强迫症 复写纸 永不干涸的墨水 静电尺 卷笔刀 圆周率 几何作业 满分试卷 圆规套装 橡皮屑 墨水炸弹 双面胶 草稿纸 磁铁文具盒 时间管理大师 最后一支笔 文具收藏家 专一主义 闭环印章 分形蓝图 存钱罐 零钱袋 回收箱 合订夹 课间铃 风车书签 急救贴 午睡眼罩 尖头笔帽 绘图手套 彩虹油墨 厚壳笔记本 折纸飞机'.split(' ');
+for(const [i,id] of itemKeys.entries())test('入包 '+id,()=>{
+ const o=byId[id],g=shop(),cap=['coffee','long','thick','glasses','rust','wallet','cap','glove','rainbow','shell'].includes(id)?3:id==='sharp'?2:1;
+ eq(o.name,itemNames[i]);eq(o.max,cap);eq(o.unique,cap===1);
+ for(let j=0;j<cap;j++){
+  g.stock[0]=itemOffer(o);const before=g.coins;check(buy(g),'buy');eq(before-g.coins,o.price);eq(g.items[id],j+1);eq(g.stock[0],null);
+ }
+ g.stock[0]=itemOffer(o);const funds=g.coins;eq(buy(g),false);eq(g.coins,funds);eq(g.items[id],cap);
+});
+function statsOf(g,expected){for(const [k,v] of Object.entries(expected))eq(g.p[k],v,k)}
+test('C01 咖啡因',()=>{const g=empty('coffee','coffee','coffee');statsOf(g,{hp:70,max:70,speed:1.2*TAU*2.05});ticks(g,60);eq(g.pens[0].travel/TAU,2.46)});
+test('C02 加长圆规',()=>{const g=empty('long');g.step();eq(g.pens[0].r,147);eq(g.pens[0].travel,1.02*TAU/60);ticks(g,50,{hold:true});eq(g.pens[0].r,235.2)});
+test('C03 超粗笔芯',()=>{const g=empty('thick'),e=actor(g,149);g.step();eq(e.hp,99986);eq(g.pens[0].size,27);ticks(g,60,{x:-1});eq(g.p.x,731.2)});
+test('C04 错题本',()=>{const g=empty('mistake');eq(g.p.armor,-3);g.shield=30;g.hurt(1);eq(g.p.power,1);g.shield=0;for(let i=0;i<106;i++){g.p.immune=0;g.p.hp=100;g.hurt(1);g.hurt(1);eq(g.p.power,1+Math.min(i+1,100)*.005)}g.settle(false);g.next();eq(g.p.power,1.5)});
+test('C05 学霸眼镜',()=>{const g=empty('glasses');statsOf(g,{crit:.3,pickup:80});fixed(.2999);eq(strike(g,g.pens[0],actor(g)),28);fixed(.3);eq(strike(g,g.pens[0],actor(g)),14)});
+test('C06 生锈关节',()=>{const g=empty('rust','rust','rust');eq(strike(g,g.pens[0],actor(g)),31);g.step();eq(g.pens[0].travel,.48*TAU/60)});
+test('C07 过期修正液',()=>{const g=empty('revive');g.p.x=783;g.hurt(120);statsOf(g,{hp:40,max:80,x:783});g.hurt(120);eq(g.p.hp,40);g.settle(false);g.next();g.hurt(120);eq(g.mode,'lost')});
+test('C08 作弊小抄',()=>{const g=empty('cheat');g.opening=false;for(let i=1;i<=10;i++){g.spawn=0;director(g);eq(g.incoming.length,i+Math.floor(i/5))}g.collect({kind:'xp',tier:1});eq(g.xp,7.5);check(/5|五/.test(byId.cheat.bad),'说明没有常规补怪计数')});
+test('C09 会员',()=>{const g=shop();g.stock[0]=itemOffer(byId.member);g.stock[1]=weaponOffer(0);check(buy(g),'buy member');eq(g.coins,687);eq(g.p.luck,-15);eq(cost(g,g.stock[1]),6);check(buy(g,1),'discounted HB');eq(g.coins,681)});
+test('C10 强迫症',()=>{const g=empty('ocd');put(g,[0,4],[0,4]);add(g,'dodge',.2);add(g,'speed',50,'multiply');g.p.hp=60;ticks(g,4);eq(g.p.dodge,.1);eq(g.p.hp,60);g.step({x:1});eq(g.p.hp,61);eq(g.p.dodge,.2);ticks(g,55);eq(g.p.hp,62);eq(g.p.dodge,.1)});
+test('C11 复写纸',()=>{const g=empty('carbon');put(g,[0,4],[1],[9],[10]);eq(g.pens.filter(w=>w.copy).length,2);eq(g.pens.length,4+1+2);for(const w of g.pens.filter(w=>w.copy))eq(strike(g,w,actor(g)),w.id===0?22:10);eq(g.zones.length,0)});
+test('C12 永不干涸',()=>{const g=empty('ever');put(g,[1,2]);add(g,'ink',-2);eq(g.p.duration,4.5);const e=actor(g);trail(g,g.pens[0],e);stains(g);eq(e.hp,99991);stains(g);eq(e.hp,99991);g.time=.5;stains(g);eq(e.hp,99982)});
+test('C13 静电尺',()=>{const g=empty('static');const [root,...others]=Array.from({length:6},(_,i)=>actor(g,100+i*125));fixed(.22);g.hit(root,2);eq(g.bolts.length,0);fixed(.219);g.hit(root,2);eq(g.bolts.length,4);eq(others.map(e=>100000-e.hp).join(','),'14,12,10,8,0');g.hit(root,2);eq(g.bolts.length,4);g.time=.18;g.hit(root,2,'lightning');eq(g.bolts.length,4);g.hit(root,2);eq(g.bolts.length,8);eq(g.depth,0)});
+test('C14 卷笔刀',()=>{const g=empty('sharp','sharp');for(let i=1;i<=100;i++){g.hit(g.add(0,300),50,'ink');eq(g.p.damage,14+Math.floor(i/50)*2)}eq(strike(g,g.pens[0],actor(g)),18)});
+test('C15 圆周率',()=>{const g=empty('pi');put(g,[0],[1],[7]);add(g,'speed',50,'multiply');ticks(g,2);eq(g.zones.length,0);g.step();eq(g.zones.length,1);const e=actor(g,145);g.time=g.zones[0].fire;resolveZones(g);resolveZones(g);eq(100000-e.hp,18);ticks(g,3);eq(g.zones.length,2)});
+// Use real item grants and actual rotating pens. Negative prerequisite test comes first.
+for(const [label,id,slots,damage] of [['C16','triangle',[0,0,0],38],['C17','star',[0,0,0,0,0],60],['C18','ring',[0,1],32],['C28','circle',[0],22],['C29','fractal',[11],16]]){
+ test(`${label} ${id}`,()=>{
+   const g=empty(id);check(g.unlocked.has(id),'未解锁');
+   if(id==='circle')ticks(g,99);else ticks(g,110);
+   check(!g.zones.some(z=>z.reaction===id),'条件不足时触发');
+   if(id!=='circle')put(g,...slots.map(i=>[i]));
+   for(let j=0;j<70&&!g.zones.some(z=>z.reaction===id);j++)g.step();
+   const z=g.zones.find(z=>z.reaction===id);check(z&&z.fire>g.time,'预警缺失');
+   const pt=id==='fractal'?z.circles[0]:id==='ring'?{x:z.x+109,y:z.y}:{x:z.x,y:z.y};
+   const e=actor(g);e.x=pt.x;e.y=pt.y;resolveZones(g);eq(e.hp,100000);g.time=z.fire;resolveZones(g);resolveZones(g);eq(100000-e.hp,damage);
+   check(g.cooldowns[id]>0,'无冷却');triggerReactions(g);eq(g.zones.filter(a=>a.reaction===id).length,1);
+ });
+ test(`${label} 激活名`,()=>eq(reactions.find(r=>r.id===id).name,byId[id].name));
+}
+test('C19 橡皮屑',()=>{const g=empty('crumb');fixed(.23);g.hit(g.add(0,440),80);eq(g.crumbs.length,0);fixed(.22);g.hit(g.add(0,440),80);eq(g.crumbs.length,1);const e=actor(g,96);g.shots.push({x:e.x,y:e.y});tickEffects(g);eq(100000-e.hp,9);eq(g.shots.length,0);tickEffects(g);eq(100000-e.hp,9);g.time=1;g.hit(g.add(0,440),80,'crumb');eq(g.crumbs.length,1);g.time=4;tickEffects(g);eq(g.crumbs.length,0)});
+test('C20 墨水炸弹',()=>{const g=empty('bomb');add(g,'crit',1);const e=actor(g),e2=actor(g,620);fixed(.4);g.hit(e,2);eq(g.zones.length,0);fixed(.3999);g.hit(e,2);g.hit(e,2);eq(g.zones.length,1);g.time=.06;resolveZones(g);resolveZones(g);eq(100000-e2.hp,24);eq(g.zones.length,1);g.time=.21;g.hit(e,2);eq(g.zones.length,2)});
+test('C21 双面胶',()=>{const g=empty('tape');const e=actor(g,380);e.v=90;fixed(.18);g.hit(e,1);check(!e.stuckUntil,'阈值');fixed(.1799);g.hit(e,1);eq(e.stuckUntil,.65);g.time=.64;moveEnemies(g);eq(e.x,e.ox);g.time=.65;moveEnemies(g);eq(e.ox-e.x,1.5)});
+test('C22 草稿纸',()=>{const g=empty('paper');add(g,'max',20);g.start();eq(g.shield,24);g.hurt(30);eq(g.p.hp,114);g.settle(false);g.next();eq(g.shield,24);g.start();eq(g.shield,24)});
+test('C23 磁铁',()=>{const g=empty('magnet');eq(g.p.pickup,250);g.drops.push({x:1,y:1,kind:'xp',tier:0});tickEffects(g);check(g.drops[0].pulled,'未吸附');g.drops.push({x:1,y:1,kind:'coin',value:2});g.time=4.999;tickEffects(g);check(!g.drops[1].pulled,'过早');g.time=5;tickEffects(g);check(g.drops[1].pulled,'未再次吸附')});
+test('C24 时间管理',()=>{const g=empty('timer');eq(g.p.move,286);g.step({dash:true});ticks(g,107,{dash:true});eq(g.p.x,1110);g.step({dash:true});check(g.p.x>1110,'冲刺未就绪');eq(g.p.cool,1.8)});
+test('C25 最后一支笔',()=>{const g=shop('last');eq(strike(g,g.pens[0],actor(g)),32);for(let i=0;i<5;i++){g.stock[0]=weaponOffer(1);check(buy(g),'购买');eq(strike(g,g.pens[0],actor(g)),Math.round(14*(1+(4-i)*.25)))}check(transact(g,'sell',5),'出售');eq(strike(g,g.pens[0],actor(g)),18)});
+test('C26 收藏家',()=>{const g=shop('collector');for(const [id,rate] of [[1,1.16],[1,1.16],[3,1.24]]){g.stock[0]=weaponOffer(id);check(buy(g),'购买');eq(g.p.power,rate)}check(transact(g,'merge',1),'合成');eq(g.p.power,1.24);check(transact(g,'sell',1),'出售');eq(g.p.power,1.16);eq(strike(g,g.pens[0],actor(g)),16)});
+test('C27 专一主义',()=>{const g=empty('focus');put(g,[0],[1],[1,2],[1]);eq(strike(g,g.pens[1],actor(g)),35);eq(strike(g,g.pens[2],actor(g)),57);eq(strike(g,g.pens[0],actor(g)),14);check(merge(g,1),'合成');eq(strike(g,g.pens[1],actor(g)),52);check(merge(g,1),'再合成');eq(strike(g,g.pens[1],actor(g)),76)});
+test('C30 存钱罐',()=>{for(const [cash,income] of [[0,0],[1,1],[34,6],[90,8]]){const g=empty('bank');g.coins=cash;g.settle(false);g.settle(false);eq(g.coins,cash+6+income)}});
+test('C31 零钱袋',()=>{const g=empty('wallet','wallet');g.collect({kind:'coin',value:3});eq(g.coins,4.68);g.collect({kind:'xp',tier:0});eq(g.coins,4.68);eq(g.p.move,239.2)});
+test('C32 回收箱',()=>{const g=shop('recycle');g.stock[0]=weaponOffer(0);check(buy(g),'购入');eq(g.coins,692);check(transact(g,'merge',0),'合成');eq(g.coins,694);eq(sellPrice(g,0),4.8);check(!transact(g,'merge',0),'不可再合');eq(g.coins,694)});
+test('C33 合订夹',()=>{const g=shop('clip');for(let i=1;i<=10;i++){put(g,[0],[0]);check(transact(g,'merge',0),'merge');eq(g.p.armor,Math.min(16,2*i))}g.next();eq(g.p.armor,16)});
+test('C34 课间铃',()=>{const g=shop();g.stock[0]=itemOffer(byId.bell);check(buy(g),'购铃');const start=g.coins;for(let j=1;j<=6;j++){g.stock[0]=itemOffer(j<=3?byId.coffee:byId.glasses);check(buy(g),'购');eq(g.coins,start-11*j+3*Math.floor(j/3));while(g.mode==='choice')g.choose(g.options.findIndex(c=>c.key!=='discount'))}eq(g.level,2);eq(g.xp,12)});
+test('C35 风车书签',()=>{const g=empty('wind','timer');g.step({dash:true});ticks(g,107);g.step({dash:true});ticks(g,18);eq(g.p.speed,1.92*TAU);ticks(g,102);eq(g.p.speed,1.2*TAU)});
+test('C36 急救贴',()=>{const g=empty('patch');g.p.hp=32;g.hurt(2);eq(g.p.hp,30);g.p.immune=0;g.hurt(1);eq(g.p.hp,47);g.p.immune=0;g.time=11.99;g.hurt(20);eq(g.p.hp,27);g.p.immune=0;g.time=12;g.hurt(1);eq(g.p.hp,44)});
+test('C37 午睡眼罩',()=>{const g=empty('sleep','paper');g.p.hp=94;g.start();eq(g.p.hp,100);eq(g.shield,32);eq(g.p.crit,.01);g.p.hp=20;g.start();eq(g.p.hp,38);eq(g.shield,20)});
+test('C38 尖头笔帽',()=>{const g=empty('cap','cap');g.step();eq(g.pens[0].size,10.5);eq(strike(g,g.pens[0],actor(g)),24)});
+test('C39 绘图手套',()=>{const g=empty('glove');statsOf(g,{dodge:.08,move:275.6,knock:.85});const e=actor(g);strike(g,g.pens[0],e);eq(e.kx,182.75);fixed(.079);g.hurt(100);eq(g.p.hp,100)});
+test('C40 彩虹油墨',()=>{const g=empty('rainbow');statsOf(g,{ink:5,geometry:1.25,mult:1.8});const e=actor(g,130);g.pulseCharge=1;g.geometryStep();eq(100000-e.hp,15);fixed(.01);eq(strike(g,g.pens[0],e),25)});
+test('C41 厚壳笔记本',()=>{const g=empty('shell','shell');statsOf(g,{max:130,hp:130,armor:8,move:228.8});g.hurt(30);eq(g.p.hp,105)});
+test('C42 折纸飞机',()=>{const g=empty('plane');g.step({dash:true,x:1});const z=g.zones[0];eq(z.x,960);eq(z.y,565);eq(z.fire-g.time,.25);const e=actor(g),far=actor(g);e.x=960;e.y=565;g.time=z.fire-.001;resolveZones(g);eq(e.hp,100000);g.time=z.fire;resolveZones(g);resolveZones(g);eq(100000-e.hp,32);eq(far.hp,100000)});
+test('掉落合并保持总额',()=>{
+  const g=empty();g.p.immune=100;
+  for(let i=0;i<300;i++)g.drops.push({kind:'coin',x:100+(i%60)*25,y:180+Math.floor(i/60)*180,value:1.25},{kind:'xp',tier:i%3,x:100+(i%60)*25+9,y:180+Math.floor(i/60)*180});
+  const members=d=>d.parts??[d],banked=()=>{let n=g.xp;for(let l=1;l<g.level;l++)n+=needXP(l);return n};
+  const totals=()=>{const all=g.drops.flatMap(members);return {coins:all.filter(d=>d.kind==='coin').reduce((s,d)=>s+d.value,0),xp:all.filter(d=>d.kind==='xp').reduce((s,d)=>s+[2,5,10][d.tier??0],0),n:all.length}};
+  const before=totals();g.mergeDistantDrops();g.mergeDistantDrops();const after=totals();
+  check(g.drops.length<before.n,'合并没有减少对象');eq(after.n,before.n,'成员总数');eq(after.coins,before.coins,'金币总额');eq(after.xp,before.xp,'经验总额');
+  for(const d of g.drops)g.collect(d);g.drops=[];eq(banked(),before.xp,'领取经验');eq(g.coins,before.coins,'领取金币');
+});
+test('合成不清除传说能力',()=>{
+  for(let id=0;id<12;id++){const g=empty();put(g,[id,1],[id,1]);check(merge(g,0),'相同品质未合成');eq(g.slots[0].tier,2);check(g.pens.some(w=>w.id===id&&w.tier===2),'造型仍存在');
+    for(let t=2;t<4;t++){put(g,[id,t],[id,t]);check(merge(g,0),'后续合成');eq(g.slots[0].tier,t+1);}
+  }
+});
+const brief=`${passed.length}/${passed.length+errors.length} cases · ${assertions} checks`;
+document.body.textContent=(errors.length?`FAIL ${brief} | ${errors.join(' | ')}`:`PASS ${brief} | 23 stats, 12 weapons, 42 items`).replaceAll('\n',' ');
+</script></body></html>
